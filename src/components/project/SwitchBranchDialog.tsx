@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { GitBranch, TriangleAlert } from "lucide-react";
 import { useProjectStore, type PendingSwitch } from "../../store/projectStore";
 import { resolvePendingSwitch } from "../../lib/project";
@@ -28,8 +28,10 @@ const Dialog: React.FC<{ pending: PendingSwitch; onSettled: () => void }> = ({ p
   const [choice, setChoice] = useState<Choice>(pending.create ? "bring" : "leave");
   const selectedRef = useRef<HTMLButtonElement | null>(null);
 
-  // Solo al abrir: después el foco lo mueve quien usa el teclado.
-  useEffect(() => {
+  // Solo al abrir: después el foco lo mueve quien usa el teclado. Antes del primer pintado
+  // (layout effect): con useEffect, el diálogo se veía sin foco un instante y una flecha
+  // pulsada justo entonces se perdía (le pasó al e2e en CI).
+  useLayoutEffect(() => {
     selectedRef.current?.focus();
   }, []);
 

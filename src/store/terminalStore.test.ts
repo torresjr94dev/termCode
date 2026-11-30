@@ -273,3 +273,84 @@ describe("grupos de pestañas", () => {
     expect(s().groups[0].color).not.toBe("fucsia");
   });
 });
+
+describe("terminal acoplada con pestañas", () => {
+  const drawer = () => collectPanes(s().tabs[0].root)[0].drawer;
+  const ids = () => drawer()?.shells.map((shell) => shell.id) ?? [];
+
+  it("opens more shells next to the one in front, each in its own folder, up to the limit", async () => {
+    const { MAX_DRAWER_SHELLS } = await import("./terminalStore");
+    s().toggleDrawer("pane-test");
+    const [first] = ids();
+    expect(drawer()).toMatchObject({ activeId: first, open: true });
+
+    const second = s().addDrawerShell("pane-test", "/repo/src");
+    expect(ids()).toEqual([first, second]);
+    expect(drawer()?.activeId).toBe(second);
+    expect(drawer()?.shells[1]).toEqual({ id: second, cwd: "/repo/src" });
+
+    // Al lado de la del frente, no al final.
+    s().selectDrawerShell("pane-test", first);
+    const third = s().addDrawerShell("pane-test");
+    expect(ids()).toEqual([first, third, second]);
+
+    while (ids().length < MAX_DRAWER_SHELLS) s().addDrawerShell("pane-test");
+    expect(s().addDrawerShell("pane-test")).toBeNull();
+    expect(ids()).toHaveLength(MAX_DRAWER_SHELLS);
+  });
+
+  it("closing the shell in front brings its right neighbour (or the left one, at the end)", () => {
+    s().toggleDrawer("pane-test");
+    const [a] = ids();
+    const b = s().addDrawerShell("pane-test")!;
+    const c = s().addDrawerShell("pane-test")!;
+    s().selectDrawerShell("pane-test", b);
+
+    s().closeDrawerShell(b);
+    expect(terminalManager.kill).toHaveBeenCalledWith(b);
+    expect(ids()).toEqual([a, c]);
+    expect(drawer()?.activeId).toBe(c);
+
+    s().closeDrawerShell(c);
+    expect(drawer()?.activeId).toBe(a);
+  });
+
+  it("closing a shell behind keeps the one in front; the last one takes the drawer with it", () => {
+    s().toggleDrawer("pane-test");
+    const [a] = ids();
+    const b = s().addDrawerShell("pane-test")!;
+    s().closeDrawerShell(a); // `exit` en la de atrás
+    expect(drawer()).toMatchObject({ activeId: b, shells: [{ id: b }] });
+    s().closeDrawerShell(b);
+    expect(drawer()).toBeUndefined();
+    expect(terminalManager.kill).toHaveBeenCalledWith(b);
+  });
+
+  it("selecting a shell unfolds the drawer, and folding keeps every shell alive", () => {
+    s().toggleDrawer("pane-test");
+    const [a] = ids();
+    const b = s().addDrawerShell("pane-test")!;
+    s().toggleDrawer("pane-test", false);
+    expect(drawer()).toMatchObject({ open: false, activeId: b });
+    expect(terminalManager.kill).not.toHaveBeenCalled();
+    s().selectDrawerShell("pane-test", a);
+    expect(drawer()).toMatchObject({ open: true, activeId: a });
+  });
+
+  it("finds the owner from any of its shells, and closing the agent kills them all", async () => {
+    const { findDrawerOwner, visibleTerminals } = await import("./terminalStore");
+    s().toggleDrawer("pane-test");
+    const [a] = ids();
+    const b = s().addDrawerShell("pane-test")!;
+    expect(findDrawerOwner(s().tabs, a)?.id).toBe("pane-test");
+    expect(findDrawerOwner(s().tabs, b)?.id).toBe("pane-test");
+    // A la vista: el panel y la shell del frente (la de atrás no gasta WebGL).
+    expect(visibleTerminals(s().tabs[0])).toEqual(new Set(["pane-test", b]));
+
+    s().splitPane("pane-test", "horizontal", {});
+    s().closePane("pane-test");
+    expect(terminalManager.kill).toHaveBeenCalledWith(a);
+    expect(terminalManager.kill).toHaveBeenCalledWith(b);
+    expect(findDrawerOwner(s().tabs, a)).toBeUndefined();
+  });
+});

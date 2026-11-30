@@ -54,7 +54,7 @@ termCode es una terminal para macOS, Windows y Linux (Tauri + React + xterm.js) 
 - **Carrera de agentes**: la misma tarea a varios agentes, cada uno en su worktree. Opcionalmente un *juez* (p. ej. `pnpm test`) corre en cada worktree al terminar cada turno, de uno en uno; luego aplicas el ganador y descartas el resto.
 - **Los agentes leen tus otros paneles**: herramientas MCP de solo lectura (`list_panes`, `read_pane`) para "mira el error del servidor de desarrollo".
 - **Contexto de cada agente**: cuánto le queda, en su sesión de la barra lateral, en su panel y en la barra de estado. El de Claude llega por su statusLine; el de Codex se lee del rollout que su proceso tiene abierto (macOS y Linux).
-- **Terminal del agente** (`⌘L`): una shell acoplada abajo del agente, en su carpeta, sin dividir el panel; se pliega y la shell sigue viva.
+- **Terminal del agente** (`⌘L`): shells acopladas abajo del agente, en su carpeta, sin dividir el panel. Varias en pestañas (hasta 6): el `+` o `⌘T` con el foco en ella abre otra en la carpeta donde estás, `⌘W` cierra la del frente y la pestaña muestra lo que corre en cada una. Se pliega y las shells siguen vivas.
 - **Explicar este error**: en un comando que falló (✗), un clic manda el comando y el final de su salida al agente.
 - **Consumo**: la ventana de 5 h en un anillo doble (lo usado contra el tiempo transcurrido) con la proyección de tu ritmo ("se agota a las 15:42"), barras por semana y la actividad de tokens por hora de las últimas 24 h.
 

@@ -49,10 +49,19 @@ export interface PaneNode {
   drawer?: PaneDrawer;
 }
 
-export interface PaneDrawer {
+export interface DrawerShell {
   /** Id de su terminal (no es un panel del árbol). */
   id: string;
-  /** Plegada queda una barra; la shell sigue viva. */
+  /** Dónde arrancó: la carpeta de la shell que estaba al frente al abrirla (la primera, la del agente). */
+  cwd?: string;
+}
+
+export interface PaneDrawer {
+  /** Sus shells, en el orden de sus pestañas (siempre al menos una). */
+  shells: DrawerShell[];
+  /** La pestaña que se ve. */
+  activeId: string;
+  /** Plegada queda una barra; las shells siguen vivas. */
   open: boolean;
   /** Alto respecto al panel, 0.15–0.75. */
   ratio: number;

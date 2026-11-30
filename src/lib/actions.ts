@@ -1,4 +1,4 @@
-import { liveAgent, useTerminalStore, type PaneSpec } from "../store/terminalStore";
+import { findDrawerOwner, liveAgent, MAX_DRAWER_SHELLS, useTerminalStore, visibleTerminals, type PaneSpec } from "../store/terminalStore";
 import { useUiStore } from "../store/uiStore";
 import { terminalManager } from "../terminal/TerminalManager";
 import { DEFAULT_SETTINGS, settingsNow, useSettingsStore } from "../store/settingsStore";
@@ -31,6 +31,16 @@ const ui = () => useUiStore.getState();
 function activeTab() {
   const { tabs, activeTabId } = state();
   return tabs.find((tab) => tab.id === activeTabId);
+}
+
+/** La shell acoplada que pasó al frente: con WebGL (lo que se ve), a su tamaño y con el teclado. */
+function showDrawerShell(id: string) {
+  requestAnimationFrame(() => {
+    const { tabs, activeTabId } = state();
+    terminalManager.syncRenderers(visibleTerminals(tabs.find((t) => t.id === activeTabId)));
+    terminalManager.fit(id);
+    terminalManager.focus(id);
+  });
 }
 
 function activePaneId(): string | undefined {
@@ -497,8 +507,50 @@ export const actions = {
     state().toggleDrawer(pane.id, opening);
     requestAnimationFrame(() => {
       const fresh = findPane(findOwnerTab(state().tabs, pane.id)?.root ?? pane, pane.id);
-      terminalManager.focus(opening && fresh?.drawer ? fresh.drawer.id : pane.id);
+      terminalManager.focus(opening && fresh?.drawer ? fresh.drawer.activeId : pane.id);
     });
+  },
+
+  /**
+   * Otra shell en la terminal acoplada del agente (su «+», o ⌘T con el foco en
+   * ella), en una pestaña nueva y en la carpeta de la que estaba al frente: si
+   * ahí hiciste `cd`, la nueva arranca donde estás trabajando.
+   */
+  newAgentShell: (paneId = activePaneId()) => {
+    const tab = paneId ? findOwnerTab(state().tabs, paneId) : undefined;
+    const pane = tab && paneId ? findPane(tab.root, paneId) : undefined;
+    if (!pane?.drawer) {
+      if (paneId) actions.toggleAgentShell(paneId);
+      return;
+    }
+    const cwd = terminalManager.knownCwd(pane.drawer.activeId) ?? state().paneProject[pane.id]?.cwd ?? pane.cwd;
+    const id = state().addDrawerShell(pane.id, cwd ?? undefined);
+    if (!id) {
+      ui().showToast(`Caben ${MAX_DRAWER_SHELLS} terminales por agente: cierra una para abrir otra.`);
+      return;
+    }
+    // La nueva toma el foco sola al abrirse (TerminalManager.attach).
+  },
+
+  /** Trae al frente una shell acoplada (clic o flechas en su pestaña) con el teclado en ella. */
+  selectAgentShell: (paneId: string, shellId: string) => {
+    state().selectDrawerShell(paneId, shellId);
+    showDrawerShell(shellId);
+  },
+
+  /**
+   * Cierra una shell acoplada (⌘W en ella, su × o clic central) y termina su
+   * proceso. El teclado no se queda en el aire: pasa a la que queda al frente
+   * o, si era la última, al agente.
+   */
+  closeAgentShell: (shellId: string) => {
+    const owner = findDrawerOwner(state().tabs, shellId);
+    if (!owner) return;
+    state().closeDrawerShell(shellId);
+    const tab = findOwnerTab(state().tabs, owner.id);
+    const front = tab ? findPane(tab.root, owner.id)?.drawer?.activeId : undefined;
+    if (front) showDrawerShell(front);
+    else terminalManager.focus(owner.id);
   },
 
   toggleZoom: () => state().toggleZoom(),
