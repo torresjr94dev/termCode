@@ -11,12 +11,26 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { IS_TAURI } from "../lib/ipc";
+import { IS_TAURI, quotePath } from "../lib/ipc";
+import { isImagePath } from "../lib/images";
 import { IS_MAC, IS_WINDOWS } from "../lib/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../store/settingsStore";
 import type { AgentStatus, PaneShell, ProcessInfo } from "../types/layout";
-import { CommandTracker, commandAgent, withShellFacts, type CommandRecord } from "./commands";
+import { CommandTracker, commandAgent, isRemoteCommand, withShellFacts, type CommandRecord } from "./commands";
 import { fileLinkProvider, type FileLinkTarget } from "./links";
+import {
+  isPastableImage,
+  localFileFromUri,
+  PastedContentLinks,
+  pastedImages,
+  pastedText,
+  pastedTexts,
+  rangeText,
+  scanScreen,
+  type PasteBinder,
+  type PreviewLinkHandlers,
+} from "./pasteLinks";
+import { canPin, type PastedText, type PinnableTarget, type PreviewTarget } from "../store/uiStore";
 import { sanitizePaste } from "./paste";
 import { needsRichPaste, snapshotClipboard, type ClipboardSnapshot } from "./clipboard";
 import { clearEnd, initialClearState, type ClearState } from "./clear";
@@ -27,6 +41,9 @@ export const FONT_SIZE = { min: 9, max: 24, default: DEFAULT_SETTINGS.fontSize }
 
 /** Contextos WebGL vivos como máximo; los navegadores cortan alrededor de 16. */
 const MAX_WEBGL_CONTEXTS = 10;
+
+/** Tras pegar, cada cuánto se mira la pantalla como mucho (la salida llega a ráfagas). */
+const PASTE_SCAN_MS = 90;
 
 /** Escrituras que se guardan mientras el PTY arranca (con tope: nadie teclea tanto tan rápido). */
 const MAX_PENDING_INPUT = 256;
@@ -82,6 +99,14 @@ interface TerminalInstance {
   dirty: boolean;
   /** Cuándo arrancó su PTY (para medir cuánto tarda la shell en dar su primer prompt). */
   spawnedAt: number | null;
+  /** Qué `[Image #N]` y `[Pasted text #N …]` de la caja de entrada del agente son qué cosa pegada. */
+  images: PasteBinder<string>;
+  texts: PasteBinder<PastedText>;
+  /** Sus resúmenes como enlaces (se avisa cuando llega una asociación). */
+  pasteLinks: PastedContentLinks | null;
+  pasteScan: ReturnType<typeof setTimeout> | null;
+  /** Se abrió como conexión a otra máquina (ssh): sus rutas no son de este disco. */
+  remote: boolean;
   dispose: Array<() => void>;
 }
 
@@ -103,6 +128,10 @@ interface StoreHooks {
   onCommandStart: (paneId: string, command: string) => void;
   /** ⌘-clic en una ruta de archivo de la salida. */
   onOpenPath: (target: FileLinkTarget) => void;
+  /** El ratón entró (`target`) o salió (`null`) de algo con vista previa: una imagen, un texto pegado, un enlace. */
+  onHoverPreview: (paneId: string, target: PreviewTarget | null, event?: MouseEvent) => void;
+  /** ⌘-clic en un `[Pasted text #N]`: el texto queda fijado a la vista. */
+  onPinPreview: (target: PinnableTarget, event: MouseEvent) => void;
 }
 
 /** ⌘-clic (Ctrl-clic fuera de macOS): un clic normal selecciona texto, no abre cosas. */
@@ -316,6 +345,8 @@ class TerminalManager {
           // Volvió el prompt: lo que corría ya no está, aunque haya salido sin limpiar
           // (su estado por OSC 7501, el ratón o el foco que dejó encendidos).
           instance.program = null;
+          instance.images.reset();
+          instance.texts.reset();
           resetAbandonedModes(term);
           this.hooks?.onPrompt(id);
         },
@@ -333,6 +364,11 @@ class TerminalManager {
       clear: initialClearState(),
       dirty: false,
       spawnedAt: null,
+      images: pastedImages(),
+      texts: pastedTexts(),
+      pasteLinks: null,
+      pasteScan: null,
+      remote: false,
       dispose: [],
     };
     instance.dispose.push(instance.tracker.attach());
@@ -394,6 +430,47 @@ class TerminalManager {
       return true;
     });
 
+    // Vistas previas. Las de archivos, nunca en un panel que muestra otra máquina
+    // (la misma ruta en este disco sería otra imagen, o ninguna); los enlaces web, siempre.
+    const previews: PreviewLinkHandlers = {
+      hover: (target, event) => {
+        if (target.kind !== "image" || !this.isRemote(instance)) this.hooks?.onHoverPreview(id, target, event);
+      },
+      leave: () => this.hooks?.onHoverPreview(id, null),
+      open: (target, event) => {
+        if (!hasLinkModifier(event)) return;
+        if (target.kind === "image" && !this.isRemote(instance)) this.hooks?.onOpenPath({ absolute: target.path });
+        else if (target.kind !== "image" && canPin(target)) this.hooks?.onPinPreview(target, event);
+      },
+    };
+
+    // Hipervínculos OSC 8. Claude Code enlaza así cada `[Image #N]` ya enviado a su
+    // archivo (ver FORCE_HYPERLINK en pty-core). Web e imágenes locales; nada más.
+    // Un OSC 8 muestra un texto y apunta a otra cosa: un «[docs]» que enlaza a
+    // `/tmp/x.command` y un editor «sistema» (`open`) lo ejecutaría. Por eso de
+    // los `file://` solo se abren imágenes (las rutas visibles siguen en
+    // fileLinkProvider), y de los web, al pasar el ratón, se ve a dónde llevan.
+    term.options.linkHandler = {
+      allowNonHttpProtocols: true,
+      activate: (event, uri) => {
+        if (/^https?:\/\//i.test(uri)) {
+          openWebLink(event, uri);
+          return;
+        }
+        const path = localFileFromUri(uri);
+        if (path && isImagePath(path)) previews.open({ kind: "image", path }, event);
+      },
+      hover: (event, uri, range) => {
+        if (/^https?:\/\//i.test(uri)) {
+          previews.hover({ kind: "link", url: uri, text: rangeText(term, range) }, event);
+          return;
+        }
+        const path = localFileFromUri(uri);
+        if (path && isImagePath(path)) previews.hover({ kind: "image", path }, event);
+      },
+      leave: () => previews.leave(),
+    };
+
     term.registerLinkProvider(
       fileLinkProvider(
         term,
@@ -401,8 +478,25 @@ class TerminalManager {
         (target, event) => {
           if (hasLinkModifier(event)) this.hooks?.onOpenPath(target);
         },
+        { hover: (path, event) => previews.hover({ kind: "image", path }, event), leave: previews.leave },
       ),
     );
+    // Los `[Image #N]` y `[Pasted text #N …]` de la caja de entrada, antes de enviar (no traen enlace).
+    instance.pasteLinks = new PastedContentLinks(
+      term,
+      (token): PreviewTarget | null => {
+        if (token.kind === "image") {
+          const path = instance.images.valueFor(token.id);
+          return path && isImagePath(path) ? { kind: "image", path } : null;
+        }
+        const text = instance.texts.valueFor(token.id);
+        return text ? { kind: "text", text } : null;
+      },
+      previews,
+    );
+    term.registerLinkProvider(instance.pasteLinks);
+    const parsed = term.onWriteParsed(() => this.schedulePasteScan(instance));
+    instance.dispose.push(() => parsed.dispose());
 
     this.instances.set(id, instance);
     return instance;
@@ -443,7 +537,11 @@ class TerminalManager {
         const onPaste = (e: ClipboardEvent) => {
           if (!this.richPaste || !e.clipboardData) return;
           const clip = snapshotClipboard(e.clipboardData);
-          if (!needsRichPaste(clip)) return;
+          if (!needsRichPaste(clip)) {
+            // Texto normal: lo pega xterm (con bracketed paste); termCode solo apunta qué fue.
+            this.expectText(instance, clip.text);
+            return;
+          }
           e.preventDefault();
           e.stopImmediatePropagation();
           this.richPaste(id, clip);
@@ -462,6 +560,7 @@ class TerminalManager {
     if (!instance.spawnRequested) {
       instance.spawnRequested = true;
       instance.isShell = !spec.command;
+      instance.remote = isRemoteCommand(spec.command);
       const restored = this.restoreQueue.get(id);
       this.restoreQueue.delete(id);
       if (restored) void this.restoreThenSpawn(instance, spec, restored);
@@ -700,6 +799,7 @@ class TerminalManager {
     }
     this.webgl.get(id)?.dispose();
     this.webgl.delete(id);
+    if (instance.pasteScan !== null) clearTimeout(instance.pasteScan);
     instance.dispose.forEach((fn) => fn());
     instance.tracker.dispose();
     instance.term.dispose();
@@ -902,8 +1002,45 @@ class TerminalManager {
     if (!instance) return;
     const clean = sanitizePaste(text);
     if (!clean) return;
+    this.expectText(instance, text);
     const data = instance.term.modes.bracketedPasteMode ? `\x1b[200~${clean}\x1b[201~` : clean;
     this.send(instance, "pty_write", { data });
+  }
+
+  /**
+   * Pega rutas de archivo (escapadas, con un espacio detrás), como al soltar
+   * archivos en el panel. Si son imágenes, se apunta qué `[Image #N]` les pone
+   * el agente: la vista previa en la caja de entrada, antes de enviar.
+   */
+  public pastePaths(id: string, paths: string[]) {
+    const instance = this.instances.get(id);
+    if (!instance || !paths.length) return;
+    if (!this.isRemote(instance)) instance.images.expect(paths.filter(isPastableImage), scanScreen(instance.term), Date.now());
+    this.paste(id, `${paths.map(quotePath).join(" ")} `);
+  }
+
+  /** El panel muestra otra máquina: abierto como ssh o con un `ssh` corriendo en su shell. */
+  private isRemote(instance: TerminalInstance): boolean {
+    return instance.remote || isRemoteCommand(instance.tracker.running()?.command);
+  }
+
+  /** Un texto pegado: qué `[Pasted text #N +X lines]` le pone el agente (para verlo antes de enviar). */
+  private expectText(instance: TerminalInstance, text: string) {
+    if (text) instance.texts.expect([pastedText(text)], scanScreen(instance.term), Date.now());
+  }
+
+  /** Tras pegar: qué resúmenes les puso el agente (ver `PasteBinder`). Como mucho cada PASTE_SCAN_MS. */
+  private schedulePasteScan(instance: TerminalInstance) {
+    if ((!instance.images.active && !instance.texts.active) || instance.pasteScan !== null) return;
+    instance.pasteScan = setTimeout(() => {
+      instance.pasteScan = null;
+      if (this.instances.get(instance.id) !== instance) return;
+      const screen = scanScreen(instance.term);
+      const now = Date.now();
+      const boundImage = instance.images.observe(screen, now);
+      const boundText = instance.texts.observe(screen, now);
+      if (boundImage || boundText) instance.pasteLinks?.refresh();
+    }, PASTE_SCAN_MS);
   }
 
   /**

@@ -1,6 +1,7 @@
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "../lib/ipc";
+import { isImagePath } from "../lib/images";
 import { isWindowsPath, joinPath, normalizePath } from "../lib/paths";
 
 /**
@@ -81,10 +82,17 @@ export interface FileLinkTarget {
   column?: number;
 }
 
+/** Pasar el ratón por la ruta de una imagen (`captura.png`, `/tmp/x.jpg`): su vista previa. */
+export interface ImagePathPreview {
+  hover: (absolute: string, event: MouseEvent) => void;
+  leave: () => void;
+}
+
 export function fileLinkProvider(
   term: Terminal,
   context: () => { cwd: string | null; home: string | null },
   open: (target: FileLinkTarget, event: MouseEvent) => void,
+  preview?: ImagePathPreview,
 ): ILinkProvider {
   return {
     provideLinks(bufferLineNumber, callback) {
@@ -111,6 +119,9 @@ export function fileLinkProvider(
             },
             decorations: { pointerCursor: true, underline: true },
             activate: (event: MouseEvent) => open({ absolute, line: m.line, column: m.column }, event),
+            ...(preview && isImagePath(absolute)
+              ? { hover: (event: MouseEvent) => preview.hover(absolute, event), leave: () => preview.leave() }
+              : {}),
           }));
         callback(links.length ? links : undefined);
       });

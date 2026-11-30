@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TerminalPane } from "./components/TerminalPane";
 import { ToastHost } from "./components/Overlays";
+import { HoverPreview } from "./components/HoverPreview";
+import { PinnedPreviews } from "./components/PinnedPreviews";
 import { ThemeBackdrop } from "./components/ThemeBackdrop";
 import { useTerminalStore } from "./store/terminalStore";
 import { settingsNow } from "./store/settingsStore";
@@ -46,6 +48,8 @@ export const QuickApp: React.FC = () => {
         <span>{settingsNow().quickShortcut.replace(/\+/g, " ")} para ocultar · {shortcutLabel("palette")} solo en la ventana principal</span>
       </div>
       <ToastHost />
+      <PinnedPreviews />
+      <HoverPreview />
     </div>
   );
 };

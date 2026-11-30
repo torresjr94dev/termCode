@@ -5,7 +5,8 @@ import { useTerminalStore } from "../store/terminalStore";
 import { useUiStore } from "../store/uiStore";
 import { terminalManager } from "../terminal/TerminalManager";
 import { gitApi, isStaged, isUnstaged, LEFT_ON_TAG, type FilePreview, type GitChange, type StashEntry } from "./git";
-import { IS_TAURI, ipc, quotePath } from "./ipc";
+import { IS_TAURI, ipc } from "./ipc";
+import { imageMime } from "./images";
 import { settingsNow } from "../store/settingsStore";
 import { collectPanes, findOwnerTab, findPane } from "./layout";
 import { joinPath, relativeInside } from "./paths";
@@ -434,24 +435,7 @@ export function recentFiles(): string[] {
 /* Visor de archivos: texto (editable) e imágenes                      */
 /* ------------------------------------------------------------------ */
 
-const IMAGE_MIME: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-};
-
-export function imageMime(path: string): string | null {
-  const dot = path.lastIndexOf(".");
-  return dot >= 0 ? (IMAGE_MIME[path.slice(dot + 1).toLowerCase()] ?? null) : null;
-}
+export { imageMime };
 
 export const isMarkdownPath = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 
@@ -576,7 +560,7 @@ export function openFileAbsolute(absolute: string, line?: number): boolean {
 export function pastePath(absolute: string) {
   const paneId = activePaneId();
   if (!paneId) return;
-  terminalManager.paste(paneId, `${quotePath(absolute)} `);
+  terminalManager.pastePaths(paneId, [absolute]);
   terminalManager.focus(paneId);
 }
 

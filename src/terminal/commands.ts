@@ -67,6 +67,18 @@ export function commandAgent(command: string | null | undefined): AgentKind | nu
   return program;
 }
 
+/** Programas que llevan el panel a otra máquina: las rutas que se ven ahí no son de este disco. */
+const REMOTE = new Set(["ssh", "mosh", "autossh", "et"]);
+
+/** `ssh host`, `TERM=x ssh -p 22 host`, `C:\…\ssh.exe host`: el panel muestra otra máquina. */
+export function isRemoteCommand(command: string | null | undefined): boolean {
+  const words = command?.trim().split(/\s+/) ?? [];
+  const at = words.findIndex((w) => !PREFIX.test(w));
+  if (at < 0) return false;
+  const program = words[at].slice(Math.max(words[at].lastIndexOf("/"), words[at].lastIndexOf("\\")) + 1);
+  return REMOTE.has(program.toLowerCase().replace(/\.exe$/, ""));
+}
+
 /** `file://host/Users/x/Mi%20dir` → `/Users/x/Mi dir`; `file://host/C:/Users/x` → `C:\Users\x`. */
 export function decodeCwd(raw: string): string | null {
   const match = /^file:\/\/[^/]*(\/.*)$/.exec(raw);

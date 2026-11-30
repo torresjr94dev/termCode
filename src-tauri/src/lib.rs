@@ -245,6 +245,7 @@ pub fn run() {
             fs::fs_read,
             fs::fs_files,
             fs::fs_read_image,
+            fs::fs_image_preview,
             fs::fs_version,
             fs::fs_write,
             search::fs_search,

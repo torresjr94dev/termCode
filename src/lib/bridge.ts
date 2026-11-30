@@ -20,6 +20,7 @@ import { onAgentDone } from "./race";
 import { cleanTitle } from "./identity";
 import { info as logInfo } from "@tauri-apps/plugin-log";
 import { basename } from "./paths";
+import { hoverPreview, leavePreview } from "./hoverPreview";
 
 const state = () => useTerminalStore.getState();
 /** Paneles que ya avisaron de su integración (una línea de log por panel). */
@@ -173,7 +174,8 @@ function onCommandFinished(paneId: string, record: CommandRecord) {
 }
 
 /** ⌘-clic en una ruta: tu editor en la línea exacta, o el visor de termCode. */
-async function openPath(target: FileLinkTarget) {
+/** Abre una ruta como ⌘-clic en la terminal: el visor (si es del proyecto y así lo prefieres) o el editor. */
+export async function openPath(target: FileLinkTarget) {
   const settings = settingsNow();
   const { openFileAbsolute } = await import("./project");
   if (settings.openPathsIn === "viewer" && openFileAbsolute(target.absolute, target.line)) return;
@@ -287,6 +289,11 @@ export function startBridge({ isMainWindow }: { isMainWindow: boolean }): () => 
       }
     },
     onOpenPath: (target) => void openPath(target),
+    onHoverPreview: (_paneId, target, event) => {
+      if (target && event) hoverPreview(target, event);
+      else leavePreview();
+    },
+    onPinPreview: (target, event) => useUiStore.getState().pinPreview(target, event.clientX + 12, event.clientY + 12),
     onProgramStatus,
     onPrompt,
     onCommandStart,

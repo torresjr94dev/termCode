@@ -350,5 +350,18 @@ export function makePage(cdp) {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y });
   };
 
-  return { evaluate, run, waitFor, press, pressMod, shortcut, type, click, capture, screenshot, settledBox, wheel, dblclick, drag, hover };
+  /** El ratón real a un punto de la ventana (p. ej. una celda de la terminal, que no es un elemento). */
+  const move = async ({ x, y }) => {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  };
+
+  /** Clic real en un punto, con modificadores de CDP (Alt 1, Ctrl 2, Meta/⌘ 4, Shift 8). */
+  const clickAt = async ({ x, y }, modifiers = 0) => {
+    const base = { x, y, button: "left", clickCount: 1, modifiers };
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...base });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...base });
+  };
+
+  return { evaluate, run, waitFor, press, pressMod, shortcut, type, click, capture, screenshot, settledBox, wheel, dblclick, drag, hover, move, clickAt };
 }
