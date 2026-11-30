@@ -482,23 +482,33 @@ mod tests {
             .unwrap();
         let pid = Pid::from_u32(child.id());
         let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            false,
-            ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
-        );
-        let cmd: Vec<String> = system
-            .process(pid)
-            .map(|p| {
-                p.cmd()
-                    .iter()
-                    .map(|a| a.to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let expected = ["sleep", "7"];
+        // Entre el fork y el exec del hijo, /proc/<pid>/cmdline (Linux) aún es la del proceso
+        // de pruebas: leerla justo tras spawn() fallaba a veces en CI. Se espera al exec (con tope).
+        let mut cmd: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[pid]),
+                false,
+                ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+            );
+            cmd = system
+                .process(pid)
+                .map(|p| {
+                    p.cmd()
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if cmd == expected {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         child.kill().ok();
         child.wait().ok();
-        assert_eq!(cmd, vec!["sleep", "7"]);
+        assert_eq!(cmd, expected);
     }
 
     #[test]

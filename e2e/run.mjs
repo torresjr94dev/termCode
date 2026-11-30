@@ -865,11 +865,13 @@ const TESTS = [
         recv("\\x1b[6;1H❯ [Image #2] \\x1b[7;1H──────\\x1b[6;14H");
         await flush();
         const box = term.element.querySelector(".xterm-screen").getBoundingClientRect();
-        return { left: box.left, top: box.top, cw: box.width / term.cols, ch: box.height / term.rows, mouse: term.modes.mouseTrackingMode };`);
+        return { left: box.left, top: box.top, cw: box.width / term.cols, ch: box.height / term.rows, cols: term.cols, rows: term.rows, mouse: term.modes.mouseTrackingMode };`);
       if (geometry.mouse !== "any") throw new Error(`El programa no tomó el ratón: ${geometry.mouse}`);
       const cell = (col, row) => ({ x: geometry.left + (col - 0.5) * geometry.cw, y: geometry.top + (row - 0.5) * geometry.ch });
       const shown = `document.querySelector("[data-image-preview]")?.dataset.imagePreview`;
-      const away = cell(40, 12);
+      // Lejos de los enlaces y de cualquier tarjeta (salen junto al ratón, a la derecha y abajo):
+      // con cell(40, 12), «irse» de la tarjeta del enlace de la fila 11 era meterse en ella.
+      const away = cell(geometry.cols - 4, geometry.rows - 3);
       // El centro de un botón, solo cuando lo que hay en ese punto es de verdad él. En CI se
       // medía el «Fijar» antes de que la imagen cargara; al cargar, «40×24» ensancha el pie,
       // el botón se corre y el clic caía en la pista de al lado.
@@ -923,6 +925,41 @@ const TESTS = [
         await p.waitFor(`document.querySelector('[data-hover-preview="link"] [data-link-host]')?.dataset.linkHost === "evil.example"`, "la tarjeta dice a dónde lleva el enlace");
         const linkCard = await p.evaluate(`document.querySelector('[data-hover-preview="link"]').textContent`);
         if (!linkCard.includes("«github.com»")) throw new Error(`Sin aviso de dominio distinto: ${linkCard}`);
+        // Del enlace a la tarjeta de un salto: React avisa «entró en la tarjeta» antes de que xterm
+        // avise «salió del enlace», y ese aviso tardío la cerraba con el ratón encima.
+        // Se mide cuando la tarjeta ya está quieta (dos lecturas iguales) y es ella lo que hay en su
+        // centro: en CI se medía mientras aún se colocaba y el salto caía en la barra del panel.
+        await p.waitFor(
+          `(() => { const c = document.querySelector('[data-hover-preview="link"]'); if (!c) return false; const r = c.getBoundingClientRect(); const key = [r.left, r.top, r.width, r.height].join(); const still = window.__linkCardRect === key; window.__linkCardRect = key; return still && c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`,
+          "la tarjeta del enlace quedó en su sitio",
+        );
+        const linkCardCenter = await p.evaluate(`(() => { const r = document.querySelector('[data-hover-preview="link"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        // Si falla, qué la cerró: entradas y salidas de la tarjeta, quién cambió el estado (su pila)
+        // y lo que la cierra a propósito (tecla, rueda, clic, foco).
+        await p.run(`
+          const { useUiStore } = await mod("/src/store/uiStore.ts");
+          const t0 = performance.now();
+          const log = (what) => window.__cardLog.push(Math.round(performance.now() - t0) + " ms " + what);
+          window.__cardLog = [];
+          const card = document.querySelector('[data-hover-preview="link"]');
+          for (const type of ["mouseenter", "mouseleave"]) card.addEventListener(type, () => log("tarjeta " + type));
+          window.__cardWatch = [
+            useUiStore.subscribe((s, prev) => {
+              if (s.hoverPreview === prev.hoverPreview) return;
+              const stack = (new Error().stack || "").split("\\n").slice(2, 12).map((l) => l.trim().replace(/https?:[^ )]+\\/src\\//, "src/")).join(" < ");
+              log("hoverPreview → " + (s.hoverPreview ? s.hoverPreview.target.kind : "null") + " ← " + stack);
+            }),
+          ];
+          for (const type of ["blur", "keydown", "wheel", "mousedown", "mouseout", "mouseover"]) {
+            const fn = (e) => log("window " + type + (e.target && e.target.nodeType === 1 ? " " + e.target.tagName + "." + String(e.target.className).slice(0, 30) : ""));
+            window.addEventListener(type, fn, true);
+            window.__cardWatch.push(() => window.removeEventListener(type, fn, true));
+          }`);
+        await p.move(linkCardCenter);
+        await sleep(500);
+        const cardStayed = await p.evaluate(`Boolean(document.querySelector('[data-hover-preview="link"]'))`);
+        const cardLog = await p.evaluate(`(() => { const at = document.elementFromPoint(${linkCardCenter.x}, ${linkCardCenter.y}); window.__cardWatch.forEach((stop) => stop()); return [...window.__cardLog, "bajo el ratón: " + (at ? at.tagName + "." + String(at.className).slice(0, 40) : "nada"), "centro medido: ${linkCardCenter.x},${linkCardCenter.y}; tarjeta: " + window.__linkCardRect + "; ventana: " + innerWidth + "×" + innerHeight]; })()`);
+        if (!cardStayed) throw new Error(`La tarjeta del enlace se cerró con el ratón encima:\n      ${cardLog.join("\n      ")}`);
         await p.move(away);
         await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "la tarjeta del enlace se cierra");
 
