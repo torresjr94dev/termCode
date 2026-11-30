@@ -928,9 +928,32 @@ const TESTS = [
         // Del enlace a la tarjeta de un salto: React avisa «entró en la tarjeta» antes de que xterm
         // avise «salió del enlace», y ese aviso tardío la cerraba con el ratón encima.
         const linkCardCenter = await p.evaluate(`(() => { const r = document.querySelector('[data-hover-preview="link"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        // Si falla, qué la cerró: entradas y salidas de la tarjeta, quién cambió el estado (su pila)
+        // y lo que la cierra a propósito (tecla, rueda, clic, foco).
+        await p.run(`
+          const { useUiStore } = await mod("/src/store/uiStore.ts");
+          const t0 = performance.now();
+          const log = (what) => window.__cardLog.push(Math.round(performance.now() - t0) + " ms " + what);
+          window.__cardLog = [];
+          const card = document.querySelector('[data-hover-preview="link"]');
+          for (const type of ["mouseenter", "mouseleave"]) card.addEventListener(type, () => log("tarjeta " + type));
+          window.__cardWatch = [
+            useUiStore.subscribe((s, prev) => {
+              if (s.hoverPreview === prev.hoverPreview) return;
+              const stack = (new Error().stack || "").split("\\n").slice(2, 12).map((l) => l.trim().replace(/https?:[^ )]+\\/src\\//, "src/")).join(" < ");
+              log("hoverPreview → " + (s.hoverPreview ? s.hoverPreview.target.kind : "null") + " ← " + stack);
+            }),
+          ];
+          for (const type of ["blur", "keydown", "wheel", "mousedown", "mouseout", "mouseover"]) {
+            const fn = (e) => log("window " + type + (e.target && e.target.nodeType === 1 ? " " + e.target.tagName + "." + String(e.target.className).slice(0, 30) : ""));
+            window.addEventListener(type, fn, true);
+            window.__cardWatch.push(() => window.removeEventListener(type, fn, true));
+          }`);
         await p.move(linkCardCenter);
         await sleep(500);
-        if (!(await p.evaluate(`Boolean(document.querySelector('[data-hover-preview="link"]'))`))) throw new Error("La tarjeta del enlace se cerró con el ratón encima");
+        const cardStayed = await p.evaluate(`Boolean(document.querySelector('[data-hover-preview="link"]'))`);
+        const cardLog = await p.evaluate(`(() => { const at = document.elementFromPoint(${linkCardCenter.x}, ${linkCardCenter.y}); window.__cardWatch.forEach((stop) => stop()); return [...window.__cardLog, "bajo el ratón: " + (at ? at.tagName + "." + String(at.className).slice(0, 40) : "nada")]; })()`);
+        if (!cardStayed) throw new Error(`La tarjeta del enlace se cerró con el ratón encima:\n      ${cardLog.join("\n      ")}`);
         await p.move(away);
         await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "la tarjeta del enlace se cierra");
 
