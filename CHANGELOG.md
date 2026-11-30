@@ -4,6 +4,8 @@ Todos los cambios importantes de termCode. El formato sigue [Keep a Changelog](h
 
 ## [Sin publicar]
 
+## [0.9.0] - 2026-11-30
+
 ### Añadido
 
 - Varias terminales debajo del agente, en pestañas: el `+` de su barra o `⌘T` con el foco en ella abre otra en la carpeta donde estás (si hiciste `cd`, ahí). Cada pestaña dice lo que corre (`▸ pnpm test`) o su carpeta, y lleva un número para distinguirlas; `⌘W` cierra la del frente, `exit` cierra la suya y cerrar la última se lleva la terminal acoplada. Hasta 6 por agente. Las de atrás siguen vivas y no gastan WebGL.
