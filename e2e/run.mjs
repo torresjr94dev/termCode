@@ -1779,6 +1779,7 @@ const TESTS = [
       await p.waitFor(`document.querySelector('#switch-title')`, "pregunta qué hacer con los cambios");
       const first = await p.evaluate(`document.querySelector('[role="radio"][aria-checked="true"]')?.textContent ?? ""`);
       if (!first.startsWith("Dejar mis cambios")) throw new Error(`Lo seguro (dejarlos) debe venir elegido: ${first}`);
+      await p.waitFor(`document.activeElement?.getAttribute("role") === "radio" && document.activeElement.getAttribute("aria-checked") === "true"`, "el diálogo abre con el foco en la opción elegida");
       await p.press("ArrowDown");
       await p.waitFor(`document.querySelector('[role="radio"][aria-checked="true"]')?.textContent.startsWith("Llevar")`, "las flechas cambian la opción");
       await p.press("Enter");
