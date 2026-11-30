@@ -4,7 +4,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
-import { findDrawerOwner, liveAgent, useTerminalStore } from "../store/terminalStore";
+import { drawerIds, findDrawerOwner, liveAgent, useTerminalStore } from "../store/terminalStore";
 import { useSidebarStore } from "../store/sidebarStore";
 import { useUiStore } from "../store/uiStore";
 import { settingsNow } from "../store/settingsStore";
@@ -243,7 +243,7 @@ async function pollCodex() {
 async function pollPorts() {
   if (document.visibilityState !== "visible") return;
   const panes = state().tabs.flatMap((t) => collectPanes(t.root));
-  const ids = [...panes.map((p) => p.id), ...panes.flatMap((p) => (p.drawer ? [p.drawer.id] : []))];
+  const ids = [...panes.map((p) => p.id), ...drawerIds(panes)];
   state().setPanePorts(await terminalManager.ports(ids));
 }
 
@@ -262,10 +262,9 @@ function clearSeenAttention() {
 export function startBridge({ isMainWindow }: { isMainWindow: boolean }): () => void {
   terminalManager.setStoreHooks({
     isBroadcastEnabled: () => state().isBroadcastEnabled,
-    // `exit` en la shell acoplada cierra solo esa shell, no el agente.
+    // `exit` en una shell acoplada cierra solo su pestaña, no el agente.
     onExit: (paneId) => {
-      const owner = findDrawerOwner(state().tabs, paneId);
-      if (owner) state().closeDrawer(owner.id);
+      if (findDrawerOwner(state().tabs, paneId)) state().closeDrawerShell(paneId);
       else state().closePane(paneId);
     },
     onTitle: (paneId, title) => {

@@ -1219,7 +1219,43 @@ const TESTS = [
       if (layout.ratio < 0.2 || layout.ratio > 0.5) throw new Error(`Alto inesperado de la terminal: ${JSON.stringify(layout)}`);
       await p.screenshot("terminal-del-agente");
       await dividerFollowsCursor(p, '[role="separator"][aria-label="Redimensionar la terminal acoplada"]', "y");
-      // Plegar deja la barra (la shell sigue viva) y no divide el panel.
+
+      // Varias shells en pestañas. ⌘T con el foco en la terminal acoplada abre otra ahí (no una pestaña de termCode).
+      const drawer = 'section[aria-label="Terminal acoplada"]';
+      const appTabs = () => p.run(`return (await mod("/src/store/terminalStore.ts")).useTerminalStore.getState().tabs.length;`);
+      const tabsBefore = await appTabs();
+      await p.waitFor(`document.activeElement?.closest("[data-drawer]")`, "⌘L deja el teclado en la terminal acoplada");
+      await p.shortcut("newTab");
+      await p.waitFor(`document.querySelectorAll('${drawer} [role="tab"]').length === 2`, "⌘T en la terminal acoplada abre una segunda pestaña");
+      const shells = await p.evaluate(`(() => {
+        const views = [...document.querySelectorAll('${drawer} [data-drawer-shell]')];
+        return { views: views.length, shown: views.filter((v) => !v.hidden).length, xterms: document.querySelectorAll('${drawer} .xterm').length, selected: document.querySelector('${drawer} [role="tab"][aria-selected="true"]')?.dataset.shellTab, front: views.find((v) => !v.hidden)?.dataset.drawerShell };
+      })()`);
+      if (shells.views !== 2 || shells.shown !== 1 || shells.xterms !== 2 || shells.selected !== shells.front) throw new Error(`Pestañas mal montadas: ${JSON.stringify(shells)}`);
+      const tabsAfter = await appTabs();
+      if (tabsAfter !== tabsBefore) throw new Error(`⌘T abrió una pestaña de termCode: ${tabsBefore} → ${tabsAfter}`);
+      await p.screenshot("terminal-del-agente-pestanas");
+
+      // Clic en la primera: pasa al frente con su xterm a la vista (y con tamaño), la otra queda oculta y viva.
+      await p.click(`${drawer} [role="tab"]`);
+      await p.waitFor(`(() => { const t = document.querySelector('${drawer} [role="tab"]'); const v = document.querySelector('${drawer} [data-drawer-shell="' + t.dataset.shellTab + '"]'); return t.getAttribute("aria-selected") === "true" && !v.hidden && v.querySelector(".xterm").getBoundingClientRect().height > 40; })()`, "clic en una pestaña la trae al frente");
+      await p.run(`
+        const { useTerminalStore } = await mod("/src/store/terminalStore.ts");
+        const { terminalManager } = await mod("/src/terminal/TerminalManager.ts");
+        const s = useTerminalStore.getState();
+        const drawer = s.tabs.find((t) => t.id === s.activeTabId).root.drawer;
+        if (drawer.shells.length !== 2 || drawer.shells.some((shell) => !terminalManager.getTerminal(shell.id))) throw new Error("una shell de atrás murió: " + JSON.stringify(drawer));
+        terminalManager.focus(drawer.activeId);`);
+
+      // ⌘W con el foco en ella cierra esa pestaña, no el agente; con una sola, vuelve la barra de siempre.
+      await p.shortcut("closePane");
+      await p.waitFor(`document.querySelectorAll('${drawer} [role="tab"]').length === 0 && document.querySelectorAll('${drawer} [data-drawer-shell]').length === 1 && document.querySelector("[data-pane-bar]")`, "⌘W cierra solo la pestaña de la terminal acoplada");
+      await p.waitFor(`document.activeElement?.closest("[data-drawer-shell]") === document.querySelector('${drawer} [data-drawer-shell]')`, "tras ⌘W el teclado queda en la shell que pasó al frente");
+      // El «+» de la barra abre otra.
+      await p.click(`${drawer} button[aria-label="Otra terminal, en esta carpeta"]`);
+      await p.waitFor(`document.querySelectorAll('${drawer} [role="tab"]').length === 2`, "el + abre otra pestaña");
+
+      // Plegar deja la barra (las shells siguen vivas) y no divide el panel.
       await p.click('section[aria-label="Terminal acoplada"] button[aria-label="Plegar la terminal"]');
       await p.waitFor(`!document.querySelector('section[aria-label="Terminal acoplada"]') && document.querySelector("[data-drawer] button[aria-label='Mostrar la terminal']")`, "plegada queda la barra");
       await p.run(`
@@ -1228,9 +1264,10 @@ const TESTS = [
         const s = useTerminalStore.getState();
         const tab = s.tabs.find((t) => t.id === s.activeTabId);
         const pane = tab.root;
-        if (!terminalManager.getTerminal(pane.drawer.id)) throw new Error("plegar mató la shell acoplada");
+        const ids = pane.drawer.shells.map((shell) => shell.id);
+        if (ids.length !== 2 || ids.some((id) => !terminalManager.getTerminal(id))) throw new Error("plegar mató alguna shell acoplada");
         s.closeTab(tab.id);
-        if (terminalManager.getTerminal(pane.drawer.id)) throw new Error("cerrar el agente dejó viva su shell acoplada");`);
+        if (ids.some((id) => terminalManager.getTerminal(id))) throw new Error("cerrar el agente dejó viva alguna shell acoplada");`);
     },
   },
   {

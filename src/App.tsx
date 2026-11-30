@@ -27,7 +27,7 @@ import { Welcome } from "./components/Welcome";
 import { ApprovalTray } from "./components/ApprovalTray";
 import { SystemPopover } from "./components/SystemMonitor";
 import { SshDialog } from "./components/SshDialog";
-import { useTerminalStore } from "./store/terminalStore";
+import { useTerminalStore, visibleTerminals } from "./store/terminalStore";
 import { useProjectStore } from "./store/projectStore";
 import { useUiStore } from "./store/uiStore";
 import { settingsNow } from "./store/settingsStore";
@@ -289,10 +289,14 @@ export const App: React.FC = () => {
 
       // ⌘W en el visor cierra la pestaña del archivo, no el panel que está debajo.
       if (shortcut === "closePane" && target?.closest("[data-viewer]")) closeActiveFileTab();
-      // ⌘W en la terminal acoplada la cierra a ella, no al agente de arriba.
-      else if (shortcut === "closePane" && target?.closest("[data-drawer]")) {
+      // En la terminal acoplada, ⌘W cierra la pestaña que tiene el foco (no al agente de arriba)
+      // y ⌘T abre otra junto a ella (no una pestaña de termCode).
+      else if ((shortcut === "closePane" || shortcut === "newTab") && target?.closest("[data-drawer]")) {
         const paneId = target.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId;
-        if (paneId) useTerminalStore.getState().closeDrawer(paneId);
+        const store = useTerminalStore.getState();
+        const pane = paneId ? store.tabs.flatMap((t) => collectPanes(t.root)).find((p) => p.id === paneId) : undefined;
+        if (pane?.drawer && shortcut === "newTab") actions.newAgentShell(pane.id);
+        else if (pane?.drawer) actions.closeAgentShell(target.closest<HTMLElement>("[data-drawer-shell]")?.dataset.drawerShell ?? pane.drawer.activeId);
       }
       else if (shortcut === "toggleUsage" && useTerminalStore.getState().isUsageDrawerOpen) closeUsage();
       else if (shortcut) void SHORTCUT_HANDLERS[shortcut]();
@@ -308,7 +312,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const active = useTerminalStore.getState().tabs.find((t) => t.id === activeTabId);
-      terminalManager.syncRenderers(new Set(active ? collectPanes(active.root).map((p) => p.id) : []));
+      terminalManager.syncRenderers(visibleTerminals(active));
       focusActivePane();
     });
     return () => cancelAnimationFrame(frame);

@@ -70,6 +70,8 @@ export interface ClosedEntry {
 const MAX_CLOSED = 12;
 /** Alto inicial de la shell acoplada: el agente sigue siendo lo principal. */
 const DRAWER_RATIO = 0.35;
+/** Shells acopladas por agente: cada una es un proceso y un xterm (con su contexto WebGL). */
+export const MAX_DRAWER_SHELLS = 6;
 
 const loadingProvider = {
   status: "loading",
@@ -103,14 +105,20 @@ function newTab(spec: PaneSpec = {}, title = "Terminal"): Tab {
 }
 
 /** Terminales de las shells acopladas de esos paneles (mueren con su panel). */
-function drawerIds(panes: Array<PaneNode | undefined>): string[] {
-  return panes.flatMap((p) => (p?.drawer ? [p.drawer.id] : []));
+export function drawerIds(panes: Array<PaneNode | undefined>): string[] {
+  return panes.flatMap((p) => p?.drawer?.shells.map((shell) => shell.id) ?? []);
 }
 
-/** El panel que lleva esa shell acoplada, si lo hay. */
-export function findDrawerOwner(tabs: Tab[], drawerId: string): PaneNode | undefined {
+/** Lo que se ve de una pestaña: sus paneles y, de cada terminal acoplada abierta, la shell al frente. */
+export function visibleTerminals(tab: Tab | undefined): Set<string> {
+  const panes = tab ? collectPanes(tab.root) : [];
+  return new Set(panes.flatMap((p) => (p.drawer?.open ? [p.id, p.drawer.activeId] : [p.id])));
+}
+
+/** El panel que lleva esa shell acoplada (en cualquiera de sus pestañas), si lo hay. */
+export function findDrawerOwner(tabs: Tab[], shellId: string): PaneNode | undefined {
   for (const tab of tabs) {
-    const pane = collectPanes(tab.root).find((p) => p.drawer?.id === drawerId);
+    const pane = collectPanes(tab.root).find((p) => p.drawer?.shells.some((shell) => shell.id === shellId));
     if (pane) return pane;
   }
   return undefined;
@@ -210,10 +218,15 @@ interface TerminalState {
   setAttention: (paneId: string, attention: Attention | null) => void;
   /** El agente del panel reportó su sesión: se guarda con el layout para poder reanudarla. */
   setAgentSession: (paneId: string, session: AgentSessionRef) => void;
-  /** Abre, pliega o despliega la shell acoplada del panel (la crea la primera vez). */
+  /** Abre, pliega o despliega la terminal acoplada del panel (con una shell, la primera vez). */
   toggleDrawer: (paneId: string, open?: boolean) => void;
   setDrawerRatio: (paneId: string, ratio: number) => void;
-  /** Cierra la shell acoplada (y su proceso). */
+  /** Otra shell acoplada en `cwd`, en una pestaña nueva que pasa al frente. Devuelve su id (null si ya hay el máximo). */
+  addDrawerShell: (paneId: string, cwd?: string) => string | null;
+  selectDrawerShell: (paneId: string, shellId: string) => void;
+  /** Cierra una shell acoplada (y su proceso); la última se lleva la terminal acoplada. */
+  closeDrawerShell: (shellId: string) => void;
+  /** Cierra la terminal acoplada entera (y los procesos de todas sus shells). */
   closeDrawer: (paneId: string) => void;
   /** Cambia un panel por otro nuevo (otro proceso) en el mismo sitio. Devuelve el id nuevo. */
   replacePane: (paneId: string, spec: PaneSpec) => string | null;
@@ -557,10 +570,60 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const owner = findOwnerTab(tabs, paneId);
     const pane = owner ? findPane(owner.root, paneId) : undefined;
     if (!owner || !pane) return;
+    const first = genId("drawer");
     const drawer = pane.drawer
       ? { ...pane.drawer, open: open ?? !pane.drawer.open }
-      : { id: genId("drawer"), open: true, ratio: DRAWER_RATIO };
+      : { shells: [{ id: first }], activeId: first, open: true, ratio: DRAWER_RATIO };
     const root = replacePane(owner.root, paneId, (p) => ({ ...p, drawer }));
+    set({ tabs: tabs.map((t) => (t.id === owner.id ? { ...t, root } : t)) });
+  },
+
+  addDrawerShell: (paneId, cwd) => {
+    const { tabs } = get();
+    const owner = findOwnerTab(tabs, paneId);
+    const pane = owner ? findPane(owner.root, paneId) : undefined;
+    if (!owner || !pane) return null;
+    if (!pane.drawer) {
+      get().toggleDrawer(paneId, true);
+      const created = findPane(findOwnerTab(get().tabs, paneId)?.root ?? pane, paneId)?.drawer;
+      return created?.activeId ?? null;
+    }
+    if (pane.drawer.shells.length >= MAX_DRAWER_SHELLS) return null;
+    const id = genId("drawer");
+    // Junto a la que se ve, como una pestaña nueva en un navegador.
+    const at = pane.drawer.shells.findIndex((shell) => shell.id === pane.drawer?.activeId) + 1;
+    const shells = [...pane.drawer.shells.slice(0, at), { id, cwd }, ...pane.drawer.shells.slice(at)];
+    const root = replacePane(owner.root, paneId, (p) => ({ ...p, drawer: p.drawer && { ...p.drawer, shells, activeId: id, open: true } }));
+    set({ tabs: tabs.map((t) => (t.id === owner.id ? { ...t, root } : t)) });
+    return id;
+  },
+
+  selectDrawerShell: (paneId, shellId) => {
+    const { tabs } = get();
+    const owner = findOwnerTab(tabs, paneId);
+    const pane = owner ? findPane(owner.root, paneId) : undefined;
+    if (!owner || !pane?.drawer?.shells.some((shell) => shell.id === shellId)) return;
+    if (pane.drawer.activeId === shellId && pane.drawer.open) return;
+    const root = replacePane(owner.root, paneId, (p) => ({ ...p, drawer: p.drawer && { ...p.drawer, activeId: shellId, open: true } }));
+    set({ tabs: tabs.map((t) => (t.id === owner.id ? { ...t, root } : t)) });
+  },
+
+  closeDrawerShell: (shellId) => {
+    const { tabs } = get();
+    const pane = findDrawerOwner(tabs, shellId);
+    const owner = pane ? findOwnerTab(tabs, pane.id) : undefined;
+    if (!pane?.drawer || !owner) return;
+    if (pane.drawer.shells.length === 1) {
+      get().closeDrawer(pane.id);
+      return;
+    }
+    terminalManager.kill(shellId);
+    const { shells, activeId } = pane.drawer;
+    const index = shells.findIndex((shell) => shell.id === shellId);
+    const rest = shells.filter((shell) => shell.id !== shellId);
+    // Al cerrar la que se ve, pasa al frente la de su derecha (o la de su izquierda, si era la última).
+    const nextActive = activeId === shellId ? rest[Math.min(index, rest.length - 1)].id : activeId;
+    const root = replacePane(owner.root, pane.id, (p) => ({ ...p, drawer: p.drawer && { ...p.drawer, shells: rest, activeId: nextActive } }));
     set({ tabs: tabs.map((t) => (t.id === owner.id ? { ...t, root } : t)) });
   },
 
@@ -579,7 +642,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const owner = findOwnerTab(tabs, paneId);
     const pane = owner ? findPane(owner.root, paneId) : undefined;
     if (!owner || !pane?.drawer) return;
-    terminalManager.kill(pane.drawer.id);
+    pane.drawer.shells.forEach((shell) => terminalManager.kill(shell.id));
     const root = replacePane(owner.root, paneId, ({ drawer: _drawer, ...rest }) => rest);
     set({ tabs: tabs.map((t) => (t.id === owner.id ? { ...t, root } : t)) });
   },
