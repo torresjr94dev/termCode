@@ -927,6 +927,12 @@ const TESTS = [
         if (!linkCard.includes("«github.com»")) throw new Error(`Sin aviso de dominio distinto: ${linkCard}`);
         // Del enlace a la tarjeta de un salto: React avisa «entró en la tarjeta» antes de que xterm
         // avise «salió del enlace», y ese aviso tardío la cerraba con el ratón encima.
+        // Se mide cuando la tarjeta ya está quieta (dos lecturas iguales) y es ella lo que hay en su
+        // centro: en CI se medía mientras aún se colocaba y el salto caía en la barra del panel.
+        await p.waitFor(
+          `(() => { const c = document.querySelector('[data-hover-preview="link"]'); if (!c) return false; const r = c.getBoundingClientRect(); const key = [r.left, r.top, r.width, r.height].join(); const still = window.__linkCardRect === key; window.__linkCardRect = key; return still && c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`,
+          "la tarjeta del enlace quedó en su sitio",
+        );
         const linkCardCenter = await p.evaluate(`(() => { const r = document.querySelector('[data-hover-preview="link"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
         // Si falla, qué la cerró: entradas y salidas de la tarjeta, quién cambió el estado (su pila)
         // y lo que la cierra a propósito (tecla, rueda, clic, foco).
@@ -952,7 +958,7 @@ const TESTS = [
         await p.move(linkCardCenter);
         await sleep(500);
         const cardStayed = await p.evaluate(`Boolean(document.querySelector('[data-hover-preview="link"]'))`);
-        const cardLog = await p.evaluate(`(() => { const at = document.elementFromPoint(${linkCardCenter.x}, ${linkCardCenter.y}); window.__cardWatch.forEach((stop) => stop()); return [...window.__cardLog, "bajo el ratón: " + (at ? at.tagName + "." + String(at.className).slice(0, 40) : "nada")]; })()`);
+        const cardLog = await p.evaluate(`(() => { const at = document.elementFromPoint(${linkCardCenter.x}, ${linkCardCenter.y}); window.__cardWatch.forEach((stop) => stop()); return [...window.__cardLog, "bajo el ratón: " + (at ? at.tagName + "." + String(at.className).slice(0, 40) : "nada"), "centro medido: ${linkCardCenter.x},${linkCardCenter.y}; tarjeta: " + window.__linkCardRect + "; ventana: " + innerWidth + "×" + innerHeight]; })()`);
         if (!cardStayed) throw new Error(`La tarjeta del enlace se cerró con el ratón encima:\n      ${cardLog.join("\n      ")}`);
         await p.move(away);
         await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "la tarjeta del enlace se cierra");
