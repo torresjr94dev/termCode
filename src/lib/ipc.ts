@@ -86,6 +86,11 @@ export const ipc = {
     if (!IS_TAURI) throw new Error("Solo disponible en la app de escritorio.");
     return invoke<string>("clipboard_save_image", bytes);
   },
+  /** Bytes de una imagen del disco para la vista previa de la terminal. Lanza un error legible. */
+  async imagePreview(path: string): Promise<ArrayBuffer> {
+    if (!IS_TAURI) throw new Error("Solo disponible en la app de escritorio.");
+    return invoke<ArrayBuffer>("fs_image_preview", { path });
+  },
   quitApp: () => call<void>("app_quit"),
   onQuitRequested: (handler: () => void) => on<null>("quit-requested", handler),
 };

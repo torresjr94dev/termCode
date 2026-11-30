@@ -311,6 +311,73 @@ pub async fn fs_read_image(root: String, path: String) -> Result<tauri::ipc::Res
         .map(tauri::ipc::Response::new)
 }
 
+/// Una imagen cualquiera del disco para la vista previa de la terminal (al
+/// pasar el ratón por un `[Image #N]` o por la ruta de una imagen). La ruta
+/// sale de la salida de un programa, así que no es de fiar: solo rutas
+/// absolutas locales (en Windows, nada de `\\servidor` ni `\\.\dispositivo`),
+/// solo archivos normales (una FIFO o un dispositivo colgarían la lectura),
+/// con el tope del visor y que de verdad sean imágenes. Solo se lee.
+fn read_preview(path: &str) -> Result<Vec<u8>, String> {
+    let file = Path::new(path);
+    let network = path.starts_with(r"\\") || path.starts_with("//");
+    if path.contains('\0') || !file.is_absolute() || (cfg!(windows) && network) {
+        return Err("Ruta no válida para una vista previa.".into());
+    }
+    let gone = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "La imagen ya no existe.".to_owned()
+        } else {
+            format!("No se puede leer la imagen: {e}")
+        }
+    };
+    // Antes de abrir: abrir un dispositivo ya puede tener efectos.
+    if !std::fs::metadata(file).map_err(gone)?.is_file() {
+        return Err("No es un archivo.".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Si entre la comprobación y el `open` la cambian por una FIFO, el open
+        // no espera a un escritor (O_NONBLOCK) y lo de abajo la rechaza.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let handle = options.open(file).map_err(gone)?;
+    let meta = handle.metadata().map_err(gone)?;
+    if !meta.is_file() {
+        return Err("No es un archivo.".into());
+    }
+    if meta.len() > MAX_IMAGE {
+        return Err(format!(
+            "La imagen pesa {} MB: demasiado para previsualizarla.",
+            meta.len() >> 20
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // Con tope aunque el archivo crezca mientras se lee.
+    handle
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(gone)?;
+    if bytes.len() as u64 > MAX_IMAGE {
+        return Err("La imagen creció mientras se leía.".into());
+    }
+    if !is_image(&bytes[..bytes.len().min(1024)], path) {
+        return Err("El archivo no es una imagen que se pueda mostrar.".into());
+    }
+    Ok(bytes)
+}
+
+/// Bytes crudos (IPC binario, sin base64): la vista los convierte en un blob URL.
+#[tauri::command]
+pub async fn fs_image_preview(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || read_preview(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
+}
+
 /// Current version of a file, to notice when someone else changed it.
 #[tauri::command]
 pub async fn fs_version(root: String, path: String) -> Result<String, String> {
@@ -477,6 +544,57 @@ mod tests {
             "la extensión no basta"
         );
         assert!(read_image(&root, "../afuera.png").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// La ruta de la vista previa viene de la salida de un programa: solo
+    /// imágenes de verdad, en archivos normales, nunca FIFOs ni rutas relativas.
+    #[test]
+    fn previews_only_real_image_files() {
+        let dir = fixture("previews");
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let ok = dir.join("captura.png");
+        std::fs::write(&ok, png).unwrap();
+        assert_eq!(read_preview(&ok.to_string_lossy()).unwrap(), png);
+
+        let fake = dir.join("falsa.png");
+        std::fs::write(&fake, "#!/bin/sh\necho hola\n").unwrap();
+        assert!(
+            read_preview(&fake.to_string_lossy()).is_err(),
+            "la extensión no basta"
+        );
+
+        let missing = dir.join("borrada.png");
+        assert_eq!(
+            read_preview(&missing.to_string_lossy()).unwrap_err(),
+            "La imagen ya no existe."
+        );
+        assert!(
+            read_preview(&dir.to_string_lossy()).is_err(),
+            "una carpeta no"
+        );
+        assert!(read_preview("captura.png").is_err(), "relativa no");
+        assert!(read_preview("/tmp/a\0.png").is_err());
+
+        // Más grande que el tope (archivo disperso: no ocupa disco).
+        let big = dir.join("enorme.png");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(MAX_IMAGE + 1).unwrap();
+        assert!(
+            read_preview(&big.to_string_lossy())
+                .unwrap_err()
+                .contains("MB")
+        );
+
+        // Una FIFO sin escritor: se rechaza al instante, sin quedarse esperando.
+        let fifo = dir.join("tuberia.png");
+        let c_path = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: ruta válida terminada en NUL; mkfifo solo crea el nodo.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let started = std::time::Instant::now();
+        assert!(read_preview(&fifo.to_string_lossy()).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 
