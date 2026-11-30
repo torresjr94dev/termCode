@@ -109,7 +109,7 @@ termCode es una terminal para macOS, Windows y Linux (Tauri + React + xterm.js) 
 
 En macOS el modificador es `⌘`; en Windows y Linux, `Ctrl+Shift`, y donde macOS suma `⇧` o `⌥`, ellos suman `Alt` (`⇧⌘D` es `Ctrl+Shift+Alt+D`). Todos están en la paleta (`⌘K` / `Ctrl+Shift+K`), escritos con las teclas de tu sistema.
 
-En Windows y Linux, como en Windows Terminal, `Ctrl+C` copia si hay texto seleccionado (si no, interrumpe el programa) y `Ctrl+V` pega; `Ctrl+Shift+C` y `Ctrl+Shift+V` también funcionan. Las imágenes se pegan en Claude Code con `Alt+V`.
+En Windows y Linux, como en Windows Terminal, `Ctrl+C` copia si hay texto seleccionado (si no, interrumpe el programa) y `Ctrl+V` pega; `Ctrl+Shift+C` y `Ctrl+Shift+V` también funcionan. Una captura o una imagen copiada también se pega con `Ctrl+V`, como en macOS: termCode la guarda en un archivo y pega su ruta, y Claude Code o Codex la adjuntan (el `Alt+V` propio de Claude Code sigue funcionando).
 
 | Atajo | Acción | Atajo | Acción |
 |---|---|---|---|

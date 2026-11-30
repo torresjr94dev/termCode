@@ -13,6 +13,7 @@ import { loadSession, startAutosave } from "./lib/persistence";
 import { loadSidebar, startSidebarAutosave } from "./lib/sidebar";
 import { loadBuffers, startBufferAutosave } from "./lib/buffers";
 import { IS_TAURI } from "./lib/ipc";
+import { reportIpcFallback } from "./lib/ipcFallback";
 import { invoke } from "@tauri-apps/api/core";
 import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
 import "@fontsource-variable/jetbrains-mono/wght.css";
@@ -41,6 +42,7 @@ function forwardErrorsToLog() {
   window.addEventListener("error", (e) => report(`${e.message} @ ${e.filename}:${e.lineno}`));
   window.addEventListener("unhandledrejection", (e) => report(`promesa rechazada: ${String(e.reason)}`));
   window.addEventListener("securitypolicyviolation", (e) => report(`CSP bloqueó ${e.blockedURI} (${e.violatedDirective})`));
+  reportIpcFallback(console, report);
 }
 
 async function windowLabel(): Promise<string> {

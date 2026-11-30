@@ -76,7 +76,7 @@ export const ipc = {
   setUnsaved: (unsaved: boolean) => call<void>("editor_set_unsaved", { unsaved }),
   /** Rutas de lo copiado en Finder o el Explorador (vacío si no hay). */
   clipboardFiles: () => call<string[]>("clipboard_files"),
-  /** Respaldo: la imagen del portapapeles del sistema, guardada (null si no hay). */
+  /** La imagen del portapapeles del sistema (macOS y Windows), guardada desde el backend (null si no hay). */
   clipboardImage: async (): Promise<string | null> => {
     if (!IS_TAURI) return null;
     return invoke<string | null>("clipboard_image");

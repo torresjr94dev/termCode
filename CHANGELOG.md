@@ -12,6 +12,11 @@ Todos los cambios importantes de termCode. El formato sigue [Keep a Changelog](h
 - A dónde lleva un enlace: al pasar el ratón por un hipervínculo (OSC 8) se ve el dominio real y la dirección completa, con un aviso si el texto del enlace nombra otro dominio (un «github.com» que lleva a otro sitio), si lleva un usuario antes del dominio, si el dominio trae caracteres internacionales (en punycode, para que `аpple.com` con «а» cirílica no pase por `apple.com`) o si va sin cifrar.
 - termCode anuncia que entiende hipervínculos (`FORCE_HYPERLINK=1`): las herramientas que lo consultan enlazan sus archivos y direcciones, que se abren con ⌘-clic como el resto de enlaces. Para apagarlo, `export FORCE_HYPERLINK=0` en tu `.zshrc`.
 
+### Corregido
+
+- Windows: pegar una captura con Ctrl+V fallaba con «Se esperaban los bytes de la imagen.» y había que usar el Alt+V de Claude Code. Ahora termCode lee la imagen del portapapeles de Windows él mismo, como ya hacía en macOS: el PNG que ponen Recortes y los navegadores o, si no hay, el mapa de bits de Impr Pant, Paint u Office convertido a PNG. Así los megas de la captura no cruzan el canal interno de la ventana, que era lo que fallaba. Y si ese canal ya estaba degradado, la imagen llega igual.
+- Cuando el canal interno entre la ventana y termCode falla y pasa a su modo lento (más lento para todo, también para la salida de las terminales), el motivo queda en `termcode.log` y no solo en la consola del webview, que en la app nadie ve.
+
 ## [0.8.0] - 2026-11-27
 
 ### Añadido
