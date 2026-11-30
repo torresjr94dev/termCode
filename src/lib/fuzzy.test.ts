@@ -32,10 +32,17 @@ describe("fuzzy", () => {
 describe("fuzzy · rendimiento", () => {
   it("filtra 50 000 rutas en un tiempo usable para cada tecla", () => {
     const paths = Array.from({ length: 50_000 }, (_, i) => `packages/pkg-${i % 97}/src/module${i}/component-${i}.tsx`);
-    const t0 = performance.now();
-    const results = fuzzyFilter(paths, "pkgcomp12", (p) => p);
-    const elapsed = performance.now() - t0;
-    expect(results.length).toBeGreaterThan(0);
-    expect(elapsed).toBeLessThan(400);
+    // La mejor de tres: con la batería entera en paralelo, una sola medición (en frío) mide
+    // al planificador de procesos y no al algoritmo (salía entre 290 y 840 ms según qué
+    // archivos coincidían). Una regresión de verdad es lenta las tres veces.
+    let best = Infinity;
+    let found = 0;
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      found = fuzzyFilter(paths, "pkgcomp12", (p) => p).length;
+      best = Math.min(best, performance.now() - t0);
+    }
+    expect(found).toBeGreaterThan(0);
+    expect(best).toBeLessThan(400);
   });
 });

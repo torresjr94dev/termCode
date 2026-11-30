@@ -7,6 +7,8 @@ import { UsagePopover } from "./components/UsagePopover";
 import { CommandPalette } from "./components/CommandPalette";
 import { StatusBar } from "./components/StatusBar";
 import { ConfirmDialog, ToastHost } from "./components/Overlays";
+import { HoverPreview } from "./components/HoverPreview";
+import { PinnedPreviews } from "./components/PinnedPreviews";
 import { ProjectPanel } from "./components/project/ProjectPanel";
 import { Viewer } from "./components/project/Viewer";
 import { PrDialog } from "./components/project/PrDialog";
@@ -33,7 +35,7 @@ import { terminalManager } from "./terminal/TerminalManager";
 import { actions } from "./lib/actions";
 import { closeActiveFileTab, hasUnsavedEdits, openBranchPicker, openProject, unsavedTabs } from "./lib/project";
 import { ipc } from "./lib/ipc";
-import { IS_TAURI, quotePath } from "./lib/ipc";
+import { IS_TAURI } from "./lib/ipc";
 import { pasteFromClipboard } from "./lib/clipboardPaste";
 import { collectPanes } from "./lib/layout";
 import { IS_MAC, matchShortcut, matchTabIndex, type ShortcutId } from "./lib/shortcuts";
@@ -123,7 +125,7 @@ function useFileDrop() {
         if (payload.type === "drop") {
           setDropPane(null);
           if (!paneId || !payload.paths.length) return;
-          terminalManager.paste(paneId, `${payload.paths.map(quotePath).join(" ")} `);
+          terminalManager.pastePaths(paneId, payload.paths);
           useTerminalStore.getState().setActivePane(paneId);
         } else {
           setDropPane(paneId);
@@ -365,6 +367,8 @@ export const App: React.FC = () => {
       <ContextMenu />
       <ConfirmDialog onSettled={focusActivePane} />
       <ToastHost />
+      <PinnedPreviews />
+      <HoverPreview />
     </div>
   );
 };

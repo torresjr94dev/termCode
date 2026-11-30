@@ -4,6 +4,14 @@ Todos los cambios importantes de termCode. El formato sigue [Keep a Changelog](h
 
 ## [Sin publicar]
 
+### Añadido
+
+- Vista previa de las imágenes pegadas en Claude Code: pasa el ratón por un `[Image #N]` y aparece la imagen junto al cursor, con su nombre, medidas y peso (⌘-clic la abre). Funciona en los mensajes ya enviados, donde Claude Code dice exactamente qué archivo es, y en la caja de entrada antes de enviar, donde termCode reconoce la captura que acaba de pegar o el archivo que soltaste en el panel. Si no puede saber con certeza cuál es (la pegaste con el atajo del propio Claude Code, Ctrl+V en macOS o Alt+V en Windows, o aparecieron más imágenes de las que pegó), no muestra ninguna: nunca una equivocada. También al pasar por la ruta de una imagen en la salida (`captura.png`, `/tmp/x.jpg`). No se activa en paneles SSH: esa ruta sería de otra máquina.
+- Vista previa del texto pegado: pasa el ratón por un `[Pasted text #N +X lines]` de la caja de entrada de Claude Code y ves lo que pegaste antes de enviarlo (las primeras líneas, cuántas son y cuántos caracteres). termCode solo lo asocia si el número de líneas coincide con lo que pegó. Una vez enviado, Claude Code ya muestra el texto entero.
+- Fijar una vista previa: el botón con la chincheta de la tarjeta (o ⌘-clic en un texto pegado) la deja flotando mientras escribes, para tener la captura o el texto a la vista. Se arrastra por su cabecera, se agranda por la esquina, abre la imagen o copia el texto, y se cierra con su ×. Hasta cuatro a la vez; no le quitan el foco a la terminal.
+- A dónde lleva un enlace: al pasar el ratón por un hipervínculo (OSC 8) se ve el dominio real y la dirección completa, con un aviso si el texto del enlace nombra otro dominio (un «github.com» que lleva a otro sitio), si lleva un usuario antes del dominio, si el dominio trae caracteres internacionales (en punycode, para que `аpple.com` con «а» cirílica no pase por `apple.com`) o si va sin cifrar.
+- termCode anuncia que entiende hipervínculos (`FORCE_HYPERLINK=1`): las herramientas que lo consultan enlazan sus archivos y direcciones, que se abren con ⌘-clic como el resto de enlaces. Para apagarlo, `export FORCE_HYPERLINK=0` en tu `.zshrc`.
+
 ### Corregido
 
 - Windows: pegar una captura con Ctrl+V fallaba con «Se esperaban los bytes de la imagen.» y había que usar el Alt+V de Claude Code. Ahora termCode lee la imagen del portapapeles de Windows él mismo, como ya hacía en macOS: el PNG que ponen Recortes y los navegadores o, si no hay, el mapa de bits de Impr Pant, Paint u Office convertido a PNG. Así los megas de la captura no cruzan el canal interno de la ventana, que era lo que fallaba. Y si ese canal ya estaba degradado, la imagen llega igual.

@@ -1,7 +1,7 @@
 import { useUiStore } from "../store/uiStore";
 import { terminalManager } from "../terminal/TerminalManager";
 import { resolvePaste, type ClipboardSnapshot } from "../terminal/clipboard";
-import { ipc, quotePath } from "./ipc";
+import { ipc } from "./ipc";
 
 /**
  * ⌘V / Ctrl+V con archivos o una imagen en el portapapeles: se pega su ruta
@@ -19,7 +19,7 @@ export async function pasteFromClipboard(paneId: string, clip: ClipboardSnapshot
       terminalManager.paste(paneId, outcome.text);
       return;
     case "paths":
-      terminalManager.paste(paneId, `${outcome.paths.map(quotePath).join(" ")} `);
+      terminalManager.pastePaths(paneId, outcome.paths);
       if (outcome.failed) toast(`No se pudo pegar alguna imagen: ${outcome.failed}`, "error");
       return;
     case "nothing":

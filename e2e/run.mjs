@@ -837,6 +837,146 @@ const TESTS = [
     },
   },
   {
+    name: "vista-previa-imagen",
+    async run(p) {
+      // Como Claude Code a pantalla completa (pantalla alterna y el ratón tomado con ?1003h):
+      // el [Image #1] ya enviado llega como hipervínculo OSC 8 a su archivo, y el [Image #2]
+      // de la caja de entrada, sin enlace, es la captura que termCode acaba de pegar.
+      const helpers = `
+        const { useTerminalStore } = await mod("/src/store/terminalStore.ts");
+        const { terminalManager } = await mod("/src/terminal/TerminalManager.ts");
+        const s = useTerminalStore.getState();
+        const id = s.tabs.find((t) => t.id === s.activeTabId).activePaneId;
+        const term = terminalManager.getTerminal(id);
+        const flush = () => new Promise((resolve) => term.write("", resolve));
+        const recv = (t) => terminalManager.receiveForTesting(id, t);`;
+      const geometry = await p.run(`${helpers}
+        const { ipc } = await mod("/src/lib/ipc.ts");
+        const canvas = document.createElement("canvas");
+        canvas.width = 40; canvas.height = 24;
+        canvas.getContext("2d").fillRect(0, 0, 40, 24);
+        const png = await (await new Promise((r) => canvas.toBlob(r, "image/png"))).arrayBuffer();
+        window.__realImagePreview = ipc.imagePreview;
+        ipc.imagePreview = async () => png.slice(0);
+        recv("\\x1b[?1049h\\x1b[?1003h\\x1b[?1006h\\x1b[2J\\x1b[H");
+        recv("\\x1b[2;3H\\x1b]8;id=e2e;file:///tmp/claude/sesion/images/1.png\\x07[Image #1]\\x1b]8;;\\x07");
+        await flush();
+        terminalManager.pastePaths(id, ["/cache/pegados/captura-9.png"]);
+        recv("\\x1b[6;1H❯ [Image #2] \\x1b[7;1H──────\\x1b[6;14H");
+        await flush();
+        const box = term.element.querySelector(".xterm-screen").getBoundingClientRect();
+        return { left: box.left, top: box.top, cw: box.width / term.cols, ch: box.height / term.rows, mouse: term.modes.mouseTrackingMode };`);
+      if (geometry.mouse !== "any") throw new Error(`El programa no tomó el ratón: ${geometry.mouse}`);
+      const cell = (col, row) => ({ x: geometry.left + (col - 0.5) * geometry.cw, y: geometry.top + (row - 0.5) * geometry.ch });
+      const shown = `document.querySelector("[data-image-preview]")?.dataset.imagePreview`;
+      const away = cell(40, 12);
+      // El centro de un botón, solo cuando lo que hay en ese punto es de verdad él. En CI se
+      // medía el «Fijar» antes de que la imagen cargara; al cargar, «40×24» ensancha el pie,
+      // el botón se corre y el clic caía en la pista de al lado.
+      const buttonAt = async (selector, what) => {
+        const probe = `document.querySelector(${JSON.stringify(selector)})`;
+        await p.waitFor(`(() => { const b = ${probe}; if (!b) return false; const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("button") === b; })()`, what);
+        return p.evaluate(`(() => { const r = ${probe}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      };
+
+      try {
+        await p.move(cell(7, 2));
+        await p.waitFor(`document.querySelector("[data-image-preview] img")?.naturalWidth === 40`, "la vista previa del [Image #1] enviado");
+        if ((await p.evaluate(shown)) !== "/tmp/claude/sesion/images/1.png") throw new Error(`Imagen del enlace: ${await p.evaluate(shown)}`);
+        await p.waitFor(`document.querySelector("[data-image-preview]").textContent.includes("40×24")`, "muestra sus dimensiones");
+        await p.move(away);
+        await p.waitFor(`!document.querySelector("[data-image-preview]")`, "salir del enlace la cierra");
+
+        await p.move(cell(6, 6));
+        await p.waitFor(`${shown} === "/cache/pegados/captura-9.png"`, "el [Image #2] de la caja de entrada es la captura pegada");
+        await p.move(away);
+        await p.waitFor(`!document.querySelector("[data-image-preview]")`, "se cierra de nuevo");
+
+        // Un #3 que no pegó termCode (el Ctrl+V del propio agente): sin vista previa, nunca una adivinada.
+        await p.run(`${helpers} recv("\\x1b[4;3H[Image #3]\\x1b[6;14H"); await flush();`);
+        await p.move(cell(6, 4));
+        await sleep(700);
+        if (await p.evaluate(shown)) throw new Error(`Hubo vista previa para un [Image #3] sin asociar: ${await p.evaluate(shown)}`);
+
+        // ⌘-clic: un OSC 8 muestra un texto y apunta a otra cosa. Un «[docs]» que enlaza a un
+        // .command no se abre nunca (con el editor «sistema», `open` lo ejecutaría); la imagen, sí.
+        const mac = await p.run(`return (await mod("/src/lib/shortcuts.ts")).IS_MAC;`);
+        await p.run(`${helpers}
+          window.__opened = [];
+          window.__realOpenPath = terminalManager.hooks.onOpenPath;
+          terminalManager.hooks.onOpenPath = (target) => window.__opened.push(target.absolute);
+          recv("\\x1b[9;3H\\x1b]8;;file:///tmp/e2e/instalar.command\\x07[docs]\\x1b]8;;\\x07\\x1b[6;14H");
+          await flush();`);
+        await p.clickAt(cell(5, 9), mac ? 4 : 2);
+        await p.clickAt(cell(7, 2), mac ? 4 : 2);
+        await p.waitFor(`window.__opened.length > 0`, "⌘-clic en el [Image #1] abre la imagen");
+        const opened = await p.evaluate(`window.__opened`);
+        await p.run(`${helpers} terminalManager.hooks.onOpenPath = window.__realOpenPath;`);
+        if (opened.length !== 1 || opened[0] !== "/tmp/claude/sesion/images/1.png") throw new Error(`Se abrió: ${JSON.stringify(opened)}`);
+
+        // A dónde lleva un enlace: un OSC 8 que dice «github.com» y lleva a otro dominio.
+        await p.move(away);
+        await p.run(`${helpers}
+          recv("\\x1b[11;3H\\x1b]8;;https://evil.example/login\\x07github.com\\x1b]8;;\\x07\\x1b[6;14H");
+          await flush();`);
+        await p.move(cell(6, 11));
+        await p.waitFor(`document.querySelector('[data-hover-preview="link"] [data-link-host]')?.dataset.linkHost === "evil.example"`, "la tarjeta dice a dónde lleva el enlace");
+        const linkCard = await p.evaluate(`document.querySelector('[data-hover-preview="link"]').textContent`);
+        if (!linkCard.includes("«github.com»")) throw new Error(`Sin aviso de dominio distinto: ${linkCard}`);
+        await p.move(away);
+        await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "la tarjeta del enlace se cierra");
+
+        // Texto pegado: Claude Code lo resume como [Pasted text #4 +4 lines] en su caja de entrada.
+        await p.run(`${helpers}
+          terminalManager.paste(id, "uno\\ndos\\ntres\\ncuatro\\ncinco");
+          recv("\\x1b[6;1H\\x1b[2K❯ [Image #2] [Pasted text #4 +4 lines] \\x1b[6;40H");
+          await flush();`);
+        await p.move(cell(20, 6));
+        await p.waitFor(`document.querySelector('[data-hover-preview="text"]')?.textContent.includes("cuatro")`, "la tarjeta muestra el texto pegado");
+        if (!(await p.evaluate(`document.querySelector('[data-hover-preview="text"]').textContent.includes("5 líneas")`))) throw new Error("No dice cuántas líneas");
+
+        // ⌘-clic en el texto lo fija: se queda aunque el ratón se vaya y se siga escribiendo.
+        await p.clickAt(cell(20, 6), mac ? 4 : 2);
+        await p.waitFor(`document.querySelector('[data-pinned-preview="text"]')?.textContent.includes("cinco")`, "⌘-clic fija el texto");
+        await p.move(away);
+        await p.press("ArrowLeft");
+        await sleep(400);
+        if (!(await p.evaluate(`Boolean(document.querySelector('[data-pinned-preview="text"]'))`))) throw new Error("La vista fijada se cerró al seguir escribiendo");
+
+        // La imagen, con el botón de su tarjeta: llevar el ratón del enlace a la tarjeta no la cierra.
+        await p.move(cell(6, 6));
+        await p.waitFor(`${shown} === "/cache/pegados/captura-9.png"`, "vuelve la vista previa del [Image #2]");
+        await p.waitFor(`document.querySelector("[data-image-preview]").textContent.includes("40×24")`, "la tarjeta terminó de cargar");
+        const pinButton = await buttonAt('[data-hover-preview] button[aria-label="Fijar la vista previa"]', "el botón Fijar está donde se ve");
+        await p.move({ x: pinButton.x, y: pinButton.y - 30 });
+        await sleep(80);
+        await p.clickAt(pinButton);
+        await p.waitFor(`document.querySelector('[data-pinned-preview="image"] img')?.naturalWidth === 40`, "la imagen fijada se dibuja");
+        await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "fijarla cierra la tarjeta del ratón");
+
+        // Se quitan con su ×.
+        for (const kind of ["image", "text"]) {
+          await p.clickAt(await buttonAt(`[data-pinned-preview="${kind}"] button[aria-label="Quitar la vista fijada"]`, `el × de la vista fijada (${kind})`));
+        }
+        await p.waitFor(`!document.querySelector("[data-pinned-preview]")`, "× quita las vistas fijadas");
+      } finally {
+        // Pase lo que pase, todo queda como estaba: si no, un fallo aquí tumba a los escenarios
+        // siguientes (el ratón tomado por el «programa», tarjetas fijadas encima de los paneles).
+        await p.move(away).catch(() => {});
+        await p
+          .run(`${helpers}
+            const { ipc } = await mod("/src/lib/ipc.ts");
+            if (window.__realImagePreview) ipc.imagePreview = window.__realImagePreview;
+            if (window.__realOpenPath) terminalManager.hooks.onOpenPath = window.__realOpenPath;
+            (await mod("/src/lib/hoverPreview.ts")).hidePreview();
+            (await mod("/src/store/uiStore.ts")).useUiStore.setState({ pinnedPreviews: [] });
+            recv("\\x1b[?1003l\\x1b[?1006l\\x1b[?1049l");
+            await flush();`)
+          .catch((err) => console.warn(`  (no se pudo limpiar vista-previa-imagen: ${err.message})`));
+      }
+    },
+  },
+  {
     name: "revision-al-agente",
     async run(p) {
       await p.run(`

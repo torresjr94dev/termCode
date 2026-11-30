@@ -24,6 +24,11 @@ pub fn build_command(opts: &SpawnOptions) -> CommandBuilder {
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "termCode");
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    // termCode dibuja y abre hipervínculos (OSC 8), pero quien decide por
+    // `TERM_PROGRAM` no nos conoce. Con esto Claude Code enlaza cada
+    // `[Image #N]` enviado a su archivo (la vista previa al pasar el ratón).
+    // Va antes de `opts.env` y de tu .zshrc: cualquiera de los dos lo apaga.
+    cmd.env("FORCE_HYPERLINK", "1");
     // Apps launched from Finder/Explorer may lack a UTF-8 locale.
     if std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "en_US.UTF-8");
@@ -145,5 +150,27 @@ mod tests {
     #[test]
     fn resolves_a_shell() {
         assert!(user_shell().starts_with('/'));
+    }
+
+    /// Sin `FORCE_HYPERLINK`, Claude Code no enlaza sus `[Image #N]` en termCode
+    /// (no está en su lista de terminales): la vista previa depende de esto.
+    #[test]
+    fn announces_hyperlinks_but_the_spawn_can_turn_them_off() {
+        let opts = SpawnOptions {
+            program: Some("/bin/sh".into()),
+            ..Default::default()
+        };
+        let cmd = build_command(&opts);
+        assert_eq!(cmd.get_env("FORCE_HYPERLINK"), Some("1".as_ref()));
+        assert_eq!(cmd.get_env("TERM_PROGRAM"), Some("termCode".as_ref()));
+
+        let opts = SpawnOptions {
+            env: vec![("FORCE_HYPERLINK".into(), "0".into())],
+            ..opts
+        };
+        assert_eq!(
+            build_command(&opts).get_env("FORCE_HYPERLINK"),
+            Some("0".as_ref())
+        );
     }
 }
