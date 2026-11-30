@@ -865,11 +865,13 @@ const TESTS = [
         recv("\\x1b[6;1H❯ [Image #2] \\x1b[7;1H──────\\x1b[6;14H");
         await flush();
         const box = term.element.querySelector(".xterm-screen").getBoundingClientRect();
-        return { left: box.left, top: box.top, cw: box.width / term.cols, ch: box.height / term.rows, mouse: term.modes.mouseTrackingMode };`);
+        return { left: box.left, top: box.top, cw: box.width / term.cols, ch: box.height / term.rows, cols: term.cols, rows: term.rows, mouse: term.modes.mouseTrackingMode };`);
       if (geometry.mouse !== "any") throw new Error(`El programa no tomó el ratón: ${geometry.mouse}`);
       const cell = (col, row) => ({ x: geometry.left + (col - 0.5) * geometry.cw, y: geometry.top + (row - 0.5) * geometry.ch });
       const shown = `document.querySelector("[data-image-preview]")?.dataset.imagePreview`;
-      const away = cell(40, 12);
+      // Lejos de los enlaces y de cualquier tarjeta (salen junto al ratón, a la derecha y abajo):
+      // con cell(40, 12), «irse» de la tarjeta del enlace de la fila 11 era meterse en ella.
+      const away = cell(geometry.cols - 4, geometry.rows - 3);
       // El centro de un botón, solo cuando lo que hay en ese punto es de verdad él. En CI se
       // medía el «Fijar» antes de que la imagen cargara; al cargar, «40×24» ensancha el pie,
       // el botón se corre y el clic caía en la pista de al lado.
@@ -923,6 +925,12 @@ const TESTS = [
         await p.waitFor(`document.querySelector('[data-hover-preview="link"] [data-link-host]')?.dataset.linkHost === "evil.example"`, "la tarjeta dice a dónde lleva el enlace");
         const linkCard = await p.evaluate(`document.querySelector('[data-hover-preview="link"]').textContent`);
         if (!linkCard.includes("«github.com»")) throw new Error(`Sin aviso de dominio distinto: ${linkCard}`);
+        // Del enlace a la tarjeta de un salto: React avisa «entró en la tarjeta» antes de que xterm
+        // avise «salió del enlace», y ese aviso tardío la cerraba con el ratón encima.
+        const linkCardCenter = await p.evaluate(`(() => { const r = document.querySelector('[data-hover-preview="link"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await p.move(linkCardCenter);
+        await sleep(500);
+        if (!(await p.evaluate(`Boolean(document.querySelector('[data-hover-preview="link"]'))`))) throw new Error("La tarjeta del enlace se cerró con el ratón encima");
         await p.move(away);
         await p.waitFor(`!document.querySelector("[data-hover-preview]")`, "la tarjeta del enlace se cierra");
 

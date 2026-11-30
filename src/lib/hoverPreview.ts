@@ -1,4 +1,4 @@
-import { sameTarget, useUiStore, type PreviewTarget } from "../store/uiStore";
+import { sameTarget, useUiStore, type HoverPreviewRequest, type PreviewTarget } from "../store/uiStore";
 import { ipc } from "./ipc";
 import { imageMime, sniffImageMime } from "./images";
 
@@ -20,8 +20,18 @@ const HIDE_GRACE_MS = 220;
 
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * La tarjeta que tiene el ratón encima. Hace falta porque el orden de los avisos
+ * no está garantizado: si el ratón salta del enlace directo a la tarjeta, React
+ * avisa «entró en la tarjeta» (con el `mouseout` de la terminal) antes de que
+ * xterm avise «salió del enlace» (con su `mouseleave`), y ese aviso tardío la
+ * cerraba con el ratón encima. Es la petición, no un sí o no: si la tarjeta se
+ * reemplaza o se cierra (al fijarla, por ejemplo), deja de valer sola.
+ */
+let pointerOn: HoverPreviewRequest | null = null;
 
 const ui = () => useUiStore.getState();
+const pointerOnCard = () => pointerOn !== null && pointerOn === ui().hoverPreview;
 
 export function hoverPreview(target: PreviewTarget, event: MouseEvent) {
   clearTimeout(hideTimer);
@@ -33,21 +43,30 @@ export function hoverPreview(target: PreviewTarget, event: MouseEvent) {
   showTimer = setTimeout(() => ui().setHoverPreview(request), shown ? 0 : SHOW_DELAY_MS);
 }
 
+/** El ratón salió de lo que la abrió (en la terminal). Con el ratón sobre la tarjeta, no la cierra. */
 export function leavePreview() {
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
-  if (ui().hoverPreview) hideTimer = setTimeout(hidePreview, HIDE_GRACE_MS);
+  if (ui().hoverPreview && !pointerOnCard()) hideTimer = setTimeout(hidePreview, HIDE_GRACE_MS);
 }
 
 /** El ratón llegó a la tarjeta: se queda abierta mientras esté encima. */
-export function keepPreview() {
+export function enterCard() {
   clearTimeout(hideTimer);
+  pointerOn = ui().hoverPreview;
+}
+
+/** Y se fue de ella: se cierra, con el mismo margen para volver al enlace. */
+export function leaveCard() {
+  pointerOn = null;
+  leavePreview();
 }
 
 /** Ya: una tecla, la rueda, un clic fuera o la ventana que pierde el foco. */
 export function hidePreview() {
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
+  pointerOn = null;
   ui().setHoverPreview(null);
 }
 

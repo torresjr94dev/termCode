@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Globe, Pin, TriangleAlert } from "lucide-react";
 import { canPin, useUiStore, type PastedText } from "../store/uiStore";
-import { hidePreview, keepPreview, leavePreview, loadImagePreview, type LoadedImage } from "../lib/hoverPreview";
+import { enterCard, hidePreview, leaveCard, loadImagePreview, type LoadedImage } from "../lib/hoverPreview";
 import { checkLink } from "../lib/linkCheck";
 import { IS_MAC } from "../lib/shortcuts";
 
@@ -95,8 +95,8 @@ export const HoverPreview: React.FC = () => {
       aria-label={target.kind === "link" ? "A dónde lleva el enlace" : "Vista previa"}
       data-hover-preview={target.kind}
       data-image-preview={target.kind === "image" ? target.path : undefined}
-      onMouseEnter={keepPreview}
-      onMouseLeave={leavePreview}
+      onMouseEnter={enterCard}
+      onMouseLeave={leaveCard}
       style={{ visibility: "hidden", left: 0, top: 0 }}
       className="fixed z-[60] flex w-max max-w-[min(460px,calc(100vw-16px))] animate-fade-in flex-col overflow-hidden rounded-lg border border-[var(--glass-border)] glass"
     >
