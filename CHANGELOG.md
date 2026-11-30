@@ -4,6 +4,11 @@ Todos los cambios importantes de termCode. El formato sigue [Keep a Changelog](h
 
 ## [Sin publicar]
 
+### Corregido
+
+- Windows: pegar una captura con Ctrl+V fallaba con «Se esperaban los bytes de la imagen.» y había que usar el Alt+V de Claude Code. Ahora termCode lee la imagen del portapapeles de Windows él mismo, como ya hacía en macOS: el PNG que ponen Recortes y los navegadores o, si no hay, el mapa de bits de Impr Pant, Paint u Office convertido a PNG. Así los megas de la captura no cruzan el canal interno de la ventana, que era lo que fallaba. Y si ese canal ya estaba degradado, la imagen llega igual.
+- Cuando el canal interno entre la ventana y termCode falla y pasa a su modo lento (más lento para todo, también para la salida de las terminales), el motivo queda en `termcode.log` y no solo en la consola del webview, que en la app nadie ve.
+
 ## [0.8.0] - 2026-11-27
 
 ### Añadido

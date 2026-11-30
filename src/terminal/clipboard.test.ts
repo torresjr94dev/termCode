@@ -58,11 +58,44 @@ describe("resolvePaste", () => {
     expect(d.saveImage).not.toHaveBeenCalled();
   });
 
-  it("saves a screenshot and pastes its path", async () => {
+  it("saves the webview's screenshot when the system clipboard has none it can read", async () => {
     const d = deps();
     const out = await resolvePaste(clip({ hasFiles: true, images: [png()] }), d);
     expect(out).toEqual({ kind: "paths", paths: ["/cache/pegados/captura-1.png"], savedImages: 1, failed: null });
+    expect(d.nativeImage).toHaveBeenCalledOnce();
     expect(d.saveImage).toHaveBeenCalledWith(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  });
+
+  it("reads the screenshot from the system first so its bytes never cross the IPC", async () => {
+    const d = deps({ nativeImage: vi.fn(async () => "/cache/pegados/captura-2.png") });
+    const out = await resolvePaste(clip({ hasFiles: true, images: [png()] }), d);
+    expect(out).toEqual({ kind: "paths", paths: ["/cache/pegados/captura-2.png"], savedImages: 1, failed: null });
+    expect(d.saveImage).not.toHaveBeenCalled();
+  });
+
+  it("pastes every image when the webview gave several (the system clipboard has one)", async () => {
+    const d = deps({ nativeImage: vi.fn(async () => "/x.png") });
+    const out = await resolvePaste(clip({ hasFiles: true, images: [png(), png()] }), d);
+    expect(out).toMatchObject({ kind: "paths", savedImages: 2 });
+    expect(d.nativeImage).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the webview's bytes when the native read fails, and says why if both do", async () => {
+    const broken = vi.fn(async (): Promise<string | null> => {
+      throw new Error("No se pudo crear la carpeta");
+    });
+    const saved = await resolvePaste(clip({ hasFiles: true, images: [png()] }), deps({ nativeImage: broken }));
+    expect(saved).toEqual({ kind: "paths", paths: ["/cache/pegados/captura-1.png"], savedImages: 1, failed: null });
+    const ipcBroken = deps({
+      nativeImage: broken,
+      saveImage: async () => {
+        throw new Error("Se esperaban los bytes de la imagen.");
+      },
+    });
+    expect(await resolvePaste(clip({ hasFiles: true, images: [png()] }), ipcBroken)).toEqual({
+      kind: "nothing",
+      failed: "No se pudo crear la carpeta",
+    });
   });
 
   it("reports why nothing could be pasted", async () => {
@@ -79,7 +112,7 @@ describe("resolvePaste", () => {
     expect(await resolvePaste(clip({}), deps())).toEqual({ kind: "nothing", failed: null });
   });
 
-  it("falls back to the system clipboard image when the webview gave none", async () => {
+  it("uses the system clipboard image when the webview gave none", async () => {
     const d = deps({ nativeImage: async () => "/cache/pegados/captura-2.png" });
     expect(await resolvePaste(clip({ hasFiles: false }), d)).toEqual({
       kind: "paths",
@@ -87,10 +120,6 @@ describe("resolvePaste", () => {
       savedImages: 1,
       failed: null,
     });
-    // Si el webview sí dio la imagen, no se lee dos veces.
-    const both = deps({ nativeImage: vi.fn(async () => "/x.png") });
-    await resolvePaste(clip({ hasFiles: true, images: [png()] }), both);
-    expect(both.nativeImage).not.toHaveBeenCalled();
   });
 
   it("survives a failing native clipboard read", async () => {

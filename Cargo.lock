@@ -4453,6 +4453,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "parking_lot",
+ "png 0.18.1",
  "pty-core",
  "regex",
  "reqwest",

@@ -35,11 +35,15 @@ tauri-plugin-updater = "2"
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 # Buscar en archivos: expresiones de tiempo lineal (ningún patrón cuelga la búsqueda).
 regex = "1.13"
+# Pegar una captura en Windows: su mapa de bits a PNG (lo que adjuntan los agentes).
+# Ya venía en el árbol (muda, el menú de Tauri): no suma nada a compilar.
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # Named pipe del canal local (MCP y aprobaciones) con ACL solo del usuario,
-# nombres cortos 8.3, búsqueda segura de DLLs, la build de Windows (registro)
-# y Ctrl+C para las shells aunque quien abrió termCode lo ignore.
+# nombres cortos 8.3, búsqueda segura de DLLs, la build de Windows (registro),
+# Ctrl+C para las shells aunque quien abrió termCode lo ignore y las capturas
+# del portapapeles.
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Security",
@@ -49,6 +53,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_DataExchange",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
   "Win32_System_Ole",
   "Win32_System_Pipes",
   "Win32_System_Registry",

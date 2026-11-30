@@ -67,7 +67,7 @@ export interface PasteDeps {
   clipboardFiles: () => Promise<string[] | null>;
   /** Guarda una imagen y devuelve su ruta (lanza un error legible). */
   saveImage: (bytes: Uint8Array) => Promise<string>;
-  /** Respaldo (macOS): la imagen del portapapeles del sistema ya guardada, si el webview no la dio. */
+  /** La imagen del portapapeles del sistema (macOS y Windows), guardada por el backend; null si no hay. */
   nativeImage: () => Promise<string | null>;
 }
 
@@ -75,9 +75,11 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 /**
  * Qué pegar, en orden: archivos copiados (sus rutas), texto (una tabla de una
- * hoja de cálculo trae texto *e* imagen: manda el texto) y, al final, las
- * imágenes guardadas en archivos: las que dio el webview o, si no dio
- * ninguna, la del portapapeles del sistema.
+ * hoja de cálculo trae texto *e* imagen: manda el texto) y, al final, la
+ * imagen guardada en un archivo. Primero la del portapapeles del sistema, que
+ * el backend lee y guarda sin que los bytes crucen el IPC (en Windows, mandar
+ * una captura de varios MB por ahí fallaba). Si no hay (Linux, un formato que
+ * el backend no lee) o el webview dio varias, las del webview.
  */
 export async function resolvePaste(clip: ClipboardSnapshot, deps: PasteDeps): Promise<PasteOutcome> {
   const native = (await deps.clipboardFiles().catch(() => null)) ?? [];
@@ -85,6 +87,17 @@ export async function resolvePaste(clip: ClipboardSnapshot, deps: PasteDeps): Pr
   const fromUris = fileUrisToPaths(clip.uriList);
   if (fromUris.length) return { kind: "paths", paths: fromUris, savedImages: 0, failed: null };
   if (clip.text) return { kind: "text", text: clip.text };
+
+  // El sistema da una imagen; con varias del webview, se pegan todas.
+  let nativeFailed: string | null = null;
+  if (clip.images.length <= 1) {
+    try {
+      const saved = await deps.nativeImage();
+      if (saved) return { kind: "paths", paths: [saved], savedImages: 1, failed: null };
+    } catch (err) {
+      nativeFailed = errorText(err);
+    }
+  }
 
   const paths: string[] = [];
   let failed: string | null = null;
@@ -96,13 +109,6 @@ export async function resolvePaste(clip: ClipboardSnapshot, deps: PasteDeps): Pr
     }
   }
   if (paths.length) return { kind: "paths", paths, savedImages: paths.length, failed };
-  if (!clip.images.length) {
-    try {
-      const saved = await deps.nativeImage();
-      if (saved) return { kind: "paths", paths: [saved], savedImages: 1, failed: null };
-    } catch (err) {
-      failed = errorText(err);
-    }
-  }
-  return { kind: "nothing", failed };
+  // El error del backend (pesa demasiado, no se pudo escribir) explica más que el del IPC.
+  return { kind: "nothing", failed: nativeFailed ?? failed };
 }
